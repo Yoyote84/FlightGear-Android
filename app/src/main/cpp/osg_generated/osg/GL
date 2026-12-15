@@ -61,6 +61,9 @@ typedef double GLclampd;
 #ifndef GL_ADD
 #define GL_ADD 0x0104
 #endif
+#ifndef GL_MAX_TEXTURE_COORDS
+#define GL_MAX_TEXTURE_COORDS 0x8871
+#endif
 
 /* GL context version (from OSG_GL_CONTEXT_VERSION cmake var). */
 #ifndef OSG_GL_CONTEXT_VERSION
