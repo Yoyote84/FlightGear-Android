@@ -176,6 +176,10 @@ target_include_directories(flightgear_main_objects PRIVATE
     "${OSG_GENERATED_STATIC_DIR}"
 )
 target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1 JSBSIM_VERSION="FlightGear Android port")
+target_compile_options(flightgear_main_objects PRIVATE
+    -include sys/socket.h
+    -include "${CMAKE_CURRENT_LIST_DIR}/android_socket_stub.h"
+)
 
 # === SimGear structure ===
 set(SIMGEAR_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/simgear")
