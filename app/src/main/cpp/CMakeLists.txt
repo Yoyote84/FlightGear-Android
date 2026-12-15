@@ -59,6 +59,9 @@ configure_file(
 
 set(OSG_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/osg_generated")
 set(OSG_GENERATED_STATIC_DIR "${CMAKE_CURRENT_LIST_DIR}/osg_generated")
+# Force the static, Android-compatible OSG config headers to be found before
+# any (possibly broken) headers in the OSG source tree, for every target.
+include_directories(BEFORE "${OSG_GENERATED_STATIC_DIR}")
 # file(MAKE_DIRECTORY "${OSG_GENERATED_DIR}/osg")
 # file(MAKE_DIRECTORY "${OSG_GENERATED_DIR}/OpenThreads")
 set(OSG_GL1_AVAILABLE 0)
