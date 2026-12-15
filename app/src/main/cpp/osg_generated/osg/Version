@@ -20,4 +20,6 @@ inline const char* osgGetVersion() { return OPENSCENEGRAPH_VERSION_STRING; }
 
 } // namespace osg
 
+inline const char* osgGetVersion() { return osg::osgGetVersion(); }
+
 #endif
