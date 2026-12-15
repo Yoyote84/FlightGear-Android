@@ -394,6 +394,8 @@ replacements = [
     ("near = pnear->getValue<double>();", "zNear = pnear->getValue<double>();"),
     ("double far = 1.0;", "double zFar = 1.0;"),
     ("far = pfar->getValue<double>();", "zFar = pfar->getValue<double>();"),
+    ("equivalent(near, 0.0)", "equivalent(zNear, 0.0)"),
+    ("equivalent(far, 1.0)", "equivalent(zFar, 1.0)"),
     ("depth->setZNear(near);", "depth->setZNear(zNear);"),
     ("depth->setZFar(far);", "depth->setZFar(zFar);"),
 ]
