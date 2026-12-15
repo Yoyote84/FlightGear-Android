@@ -185,6 +185,7 @@ static inline void glMatrixMode(GLenum) {}
 #endif
 #ifndef glLoadMatrix
 static inline void glLoadMatrix(const GLfloat*) {}
+static inline void glLoadMatrix(const GLdouble*) {}
 #endif
 
 #endif
