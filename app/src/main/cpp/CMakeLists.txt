@@ -152,6 +152,7 @@ target_include_directories(flightgear_cjson PRIVATE "${FLIGHTGEAR_CJSON_ROOT}")
 include("${CMAKE_CURRENT_LIST_DIR}/flightgear_main_sources.cmake")
 add_library(flightgear_main_objects OBJECT ${FLIGHTGEAR_MAIN_SOURCES})
 target_include_directories(flightgear_main_objects PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/android_netinet"
     "${FLIGHTGEAR_GENERATED_DIR}"
     "${OSG_GENERATED_STATIC_DIR}"
     "${OSG_GENERATED_DIR}"
