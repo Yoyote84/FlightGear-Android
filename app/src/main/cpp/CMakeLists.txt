@@ -150,6 +150,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/flightgear_main_sources.cmake")
 add_library(flightgear_main_objects OBJECT ${FLIGHTGEAR_MAIN_SOURCES})
 target_include_directories(flightgear_main_objects PRIVATE
     "${FLIGHTGEAR_GENERATED_DIR}"
+    "${OSG_GENERATED_STATIC_DIR}"
     "${OSG_GENERATED_DIR}"
     "${SIMGEAR_GENERATED_PARENT}"
     "${SIMGEAR_GENERATED_DIR}"
@@ -289,8 +290,8 @@ set(OSG_VIEWER_SOURCES
 
 add_library(osg_android_viewer_objects OBJECT ${OSG_VIEWER_SOURCES})
 target_include_directories(osg_android_viewer_objects PRIVATE
-    "${OSG_GENERATED_DIR}"
     "${OSG_GENERATED_STATIC_DIR}"
+    "${OSG_GENERATED_DIR}"
     "${FGOSG_ROOT}/include"
     "${FGOSG_ROOT}/src"
     "${FGOSG_ROOT}/src/osgViewer"
@@ -301,8 +302,8 @@ target_compile_definitions(osg_android_viewer_objects PRIVATE ANDROID=1)
 target_compile_definitions(flightgear_android PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
 target_include_directories(flightgear_android PRIVATE
     "${FLIGHTGEAR_GENERATED_DIR}"
-    "${OSG_GENERATED_DIR}"
     "${OSG_GENERATED_STATIC_DIR}"
+    "${OSG_GENERATED_DIR}"
     "${SIMGEAR_GENERATED_PARENT}"
     "${BOOST_INCLUDE_DIR}"
     "${CURL_ANDROID_INCLUDE_DIR}"

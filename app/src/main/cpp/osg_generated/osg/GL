@@ -1,7 +1,7 @@
 #ifndef OSG_GL
 #define OSG_GL 1
 
-/* Android port: OpenGL ES 3.0 header mapping. */
+/* Android port: OpenGL ES 3.0 header mapping for OSG's osg/GL. */
 #include <GLES3/gl3.h>
 #include <GLES3/gl31.h>
 
@@ -9,12 +9,20 @@
 #define GL_APIENTRY
 #endif
 
-/* GL types required by OSG headers. */
+/* 64-bit GL types referenced by OSG headers. */
 #ifndef GLint64
-#define GLint64 khronos_int64_t
+#  if defined(__INT64_TYPE__)
+typedef __INT64_TYPE__ GLint64;
+#  else
+typedef long long GLint64;
+#  endif
 #endif
 #ifndef GLuint64
-#define GLuint64 khronos_uint64_t
+#  if defined(__UINT64_TYPE__)
+typedef __UINT64_TYPE__ GLuint64;
+#  else
+typedef unsigned long long GLuint64;
+#  endif
 #endif
 
 #endif
