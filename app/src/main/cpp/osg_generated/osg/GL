@@ -88,5 +88,8 @@ static inline void glEndList() {}
 #ifndef glCallList
 static inline void glCallList(unsigned int) {}
 #endif
+#ifndef glColor4ub
+static inline void glColor4ub(unsigned char,unsigned char,unsigned char,unsigned char) {}
+#endif
 
 #endif

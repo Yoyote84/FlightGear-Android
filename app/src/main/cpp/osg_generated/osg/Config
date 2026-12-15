@@ -4,6 +4,7 @@
 /* Android port: OpenSceneGraph configuration header.
    Generated equivalent of src/osg/Config.in for the Android NDK build. */
 
+#define OSG_EXPORT
 #define OSG_WINDOWING_SYSTEM_NONE 1
 #define OSG_USE_REF_PTR_IMPLICIT_OUTPUT_CONVERSION 1
 #define OSG_USE_REF_PTR_SAFE_DEREFERENCE 1
