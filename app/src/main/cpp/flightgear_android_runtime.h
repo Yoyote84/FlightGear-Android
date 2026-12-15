@@ -139,7 +139,7 @@ private:
     bool m_initialized = false;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
-    std::mutex m_mutex;
+    mutable std::mutex m_mutex;
 
     FGGlobals* m_globals = nullptr;
     SGSubsystemMgr* m_subsystem_mgr = nullptr;
