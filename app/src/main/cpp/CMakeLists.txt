@@ -238,6 +238,13 @@ set_target_properties(simgear_nasal_objects PROPERTIES
 # === SimGear canvas, emesary, package, scene (sources manquantes pour le linkage) ===
 set(SIMGEAR_ANDROID_EXTRA_SOURCES
     "${SIMGEAR_ROOT}/simgear/canvas/Canvas.cxx"
+    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasElement.cxx"
+    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasGroup.cxx"
+    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasImage.cxx"
+    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasPath.cxx"
+    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasText.cxx"
+    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasMap.cxx"
+    "${SIMGEAR_ROOT}/simgear/canvas/VGInitOperation.cxx"
     "${SIMGEAR_ROOT}/simgear/emesary/Emesary.cxx"
     "${SIMGEAR_ROOT}/simgear/scene/material/Effect.cxx"
     "${SIMGEAR_ROOT}/simgear/scene/material/matlib.cxx"

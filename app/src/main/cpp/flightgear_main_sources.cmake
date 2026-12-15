@@ -199,4 +199,95 @@ set(FLIGHTGEAR_MAIN_SOURCES
     "${FLIGHTGEAR_ROOT}/src/Navaids/NavDataCache.cxx"
     "${FLIGHTGEAR_ROOT}/src/Add-ons/AddonManager.cxx"
     "${FLIGHTGEAR_ROOT}/src/Time/TimeManager.cxx"
+
+    # FDM (Flight Dynamics Model) - JSBSim pour C172P
+    "${FLIGHTGEAR_ROOT}/src/FDM/fdm_shell.cxx"
+    "${FLIGHTGEAR_ROOT}/src/FDM/groundreactions.cxx"
+    "${FLIGHTGEAR_ROOT}/src/FDM/groundcache.cxx"
+    "${FLIGHTGEAR_ROOT}/src/FDM/flight.cxx"
+    "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim/JSBSim.cxx"
+    "${FLIGHTGEAR_ROOT}/src/FDM/YASim/YASim.cxx"
+    "${FLIGHTGEAR_ROOT}/src/FDM/NullFDM.cxx"
+
+    # Autopilot / Property Rules (requis par fgCreateSubsystems)
+    "${FLIGHTGEAR_ROOT}/src/Autopilot/autopilotgroup.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Autopilot/autopilot.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Autopilot/route_mgr.cxx"
+
+    # Systems (requis par fgCreateSubsystems - FGSystemMgr)
+    "${FLIGHTGEAR_ROOT}/src/Systems/system_mgr.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Systems/vacuum.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Systems/static.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Systems/pitot.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Systems/electrical.cxx"
+
+    # Environment (FGEnvironmentMgr)
+    "${FLIGHTGEAR_ROOT}/src/Environment/environment_mgr.cxx"
+
+    # Input (FGInput)
+    "${FLIGHTGEAR_ROOT}/src/Input/input.cxx"
+
+    # HTTP daemon (FGHttpd)
+    "${FLIGHTGEAR_ROOT}/src/Network/http/httpd.cxx"
+
+    # Tide (FGTide)
+    "${FLIGHTGEAR_ROOT}/src/Time/tide.cxx"
+
+    # Instrumentation Manager (FGInstrumentMgr)
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/instrument_mgr.cxx"
+
+    # Instruments de base (requis par FGInstrumentMgr)
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/heading_indicator.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/heading_indicator_fg.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/heading_indicator_dg.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/vertical_speed_indicator.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/turn_indicator.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/slip_skid_ball.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/altimeter.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/airspeed_indicator.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/attitude_indicator.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/mag_compass.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/gps.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/navradio.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/commradio.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/transponder.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/marker_beacon.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/dme.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/tcas.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Instrumentation/tacan.cxx"
+
+    # PerformanceDB (requis par fgCreateSubsystems)
+    "${FLIGHTGEAR_ROOT}/src/AIModel/performancedb.cxx"
+
+    # Logger (FGLogger)
+    "${FLIGHTGEAR_ROOT}/src/Main/logger.cxx"
+
+    # Ephemeris
+    "${FLIGHTGEAR_ROOT}/src/Environment/ephemeris.cxx"
+
+    # AirportDynamicsManager
+    "${FLIGHTGEAR_ROOT}/src/Airports/airportdynamicsmanager.cxx"
+
+    # SGPerformanceMonitor (SimGear)
+    "${SIMGEAR_ROOT}/simgear/structure/SGPerfMon.cxx"
+
+    # AI/Traffic/Multiplayer (requis par fgCreateSubsystems)
+    "${FLIGHTGEAR_ROOT}/src/AIModel/AIManager.cxx"
+    "${FLIGHTGEAR_ROOT}/src/AIModel/submodel.cxx"
+    "${FLIGHTGEAR_ROOT}/src/MultiPlayer/multiplaymgr.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Traffic/TrafficMgr.cxx"
+    "${FLIGHTGEAR_ROOT}/src/ATC/atc_mgr.cxx"
+
+    # Canvas / GUI (requis pour DISPLAY group)
+    "${FLIGHTGEAR_ROOT}/src/Canvas/canvas_mgr.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Canvas/gui_mgr.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Time/light.cxx"
+
+    # Model / Aircraft
+    "${FLIGHTGEAR_ROOT}/src/Model/modelmgr.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Model/acmodel.cxx"
+
+    # Sound (Voice/Com - désactivé au démarrage mais requis pour linkage)
+    "${FLIGHTGEAR_ROOT}/src/Sound/voice.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Network/fgcom.cxx"
 )

@@ -139,6 +139,23 @@ Java_org_flightgear_android_MainActivity_nativeShutdown(JNIEnv*, jclass) {
     }
 }
 
+// Pause / Resume (appelés depuis onPause/onResume Java)
+extern "C" JNIEXPORT void JNICALL
+Java_org_flightgear_android_MainActivity_nativePause(JNIEnv*, jclass) {
+    if (g_runtime) {
+        g_runtime->pause();
+        LOGI("Simulation en pause (JNI)");
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_flightgear_android_MainActivity_nativeResume(JNIEnv*, jclass) {
+    if (g_runtime) {
+        g_runtime->resume();
+        LOGI("Simulation reprise (JNI)");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Une itération de la boucle simulation + rendu (appelee depuis le thread EGL)
 // ---------------------------------------------------------------------------

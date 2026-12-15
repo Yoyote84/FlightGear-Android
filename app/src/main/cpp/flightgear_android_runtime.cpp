@@ -20,6 +20,10 @@
 #include <Viewer/renderer.hxx>
 #include <Viewer/WindowSystemAdapter.hxx>
 #include <Viewer/fg_os_osgviewer.cxx>
+#include <osgViewer/ViewerBase>
+#include <osgViewer/Viewer>
+
+#include <chrono>
 
 #define LOG_TAG "FlightGearAndroidRuntime"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -170,11 +174,13 @@ void FlightGearAndroidRuntime::releaseSurface() {
 }
 
 void FlightGearAndroidRuntime::pause() {
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_paused = true;
     LOGI("Simulation en pause");
 }
 
 void FlightGearAndroidRuntime::resume() {
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_paused = false;
     LOGI("Simulation reprise");
 }
@@ -205,31 +211,66 @@ void FlightGearAndroidRuntime::shutdown() {
 }
 
 bool FlightGearAndroidRuntime::runFrame() {
-    if (!m_initialized || !m_running || m_paused) {
+    if (!m_initialized || !m_running) {
         return m_initialized;
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
 
-    if (!m_globals || !m_renderer) {
+    if (!m_globals || !m_renderer || !m_subsystem_mgr) {
         return false;
     }
 
-    // Boucle principale FlightGear (equivalente à fgOSMainLoop mais maitrisée)
-    // 1. Mise à jour des subsystems (dynamique de vol, instruments, etc.)
-    if (m_subsystem_mgr) {
-        // Le subsystem manager avance la simulation d'un pas
-        // Les subsystems sont mis à jour via leur update(double dt)
+    // --- 1. Realize viewer on first frame ---
+    static bool viewerRealized = false;
+    osgViewer::ViewerBase* viewerBase = m_renderer->getViewerBase();
+    if (viewerBase && !viewerRealized) {
+        viewerBase->setReleaseContextAtEndOfFrameHint(false);
+        if (!viewerBase->isRealized()) {
+            viewerBase->realize();
+            LOGI("OSG Viewer realized");
+        }
+        viewerRealized = true;
     }
 
-    // 2. Rendu OSG — le contexte EGL doit être courant sur ce thread
+    // --- 2. Calcul du delta time ---
+    static auto lastFrameTime = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    double dt = std::chrono::duration<double>(now - lastFrameTime).count();
+    lastFrameTime = now;
+
+    // Si en pause, dt = 0 (le subsystem manager gère ce cas)
+    if (m_paused) {
+        dt = 0.0;
+    } else {
+        // Limiter dt (éviter les sauts après pause)
+        if (dt > 0.1) dt = 0.016; // max ~60 FPS
+    }
+
+    // Mettre à jour le temps de simulation global
+    m_globals->inc_sim_time_sec(dt);
+
+    // --- 3. Idle handler (Nasal GC, signaux frame, timing stats) ---
+    // Doit être appelé AVANT renderer->update() et viewer->frame()
+    fgIdleHandler idleFunc = m_renderer->getEventHandler()->getIdleHandler();
+    if (idleFunc) {
+        (*idleFunc)();
+    }
+
+    // --- 4. Mise à jour des subsystems (FDM, instruments, autopilot, etc.) ---
+    // Le subsystem manager appelle update(dt) sur chaque subsystem enregistré
+    // Si dt=0 (pause), il fait quand même une itération pour garder l'état
+    m_subsystem_mgr->update(dt);
+
+    // --- 5. Mise à jour du renderer (OSG scene graph) ---
+    // Cela déclenche le cull traversal
     if (m_renderer) {
         m_renderer->update();
     }
 
-    // 3. Signale le frame terminé (Nasal GC, etc.)
-    if (m_globals->get_props()) {
-        // Le signal de frame est géré par le renderer OSG
+    // --- 6. Frame OSG complet (draw + swap buffers) ---
+    if (viewerBase) {
+        viewerBase->frame(m_globals->get_sim_time_sec());
     }
 
     return true;
