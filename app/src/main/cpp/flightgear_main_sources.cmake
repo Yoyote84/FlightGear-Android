@@ -286,11 +286,32 @@ set(FLIGHTGEAR_MAIN_SOURCES
     "${FLIGHTGEAR_ROOT}/src/Model/modelmgr.cxx"
     "${FLIGHTGEAR_ROOT}/src/Model/acmodel.cxx"
 
-    # Pull in all remaining FlightGear sources recursively so the link resolves
-    # every symbol referenced by fg_init.cxx and friends. Entry-point files that
-    # define main() or are #include'd directly are excluded.
-    file(GLOB_RECURSE _FG_REMAINING "${FLIGHTGEAR_ROOT}/src/*.cxx" "${FLIGHTGEAR_ROOT}/src/*.cpp")
-    list(FILTER _FG_REMAINING EXCLUDE REGEX "/(main|bootstrap|nasal-bin|fg_os_osgviewer|JSBSim|sentryIntegration|NasalUnitTesting)\\.c(xx|pp)$")
-    list(APPEND FLIGHTGEAR_MAIN_SOURCES ${_FG_REMAINING})
-    list(REMOVE_DUPLICATES FLIGHTGEAR_MAIN_SOURCES)
+    # Navaids (FGAirport, FGPositioned, FGRunway, ... referenced by fg_init)
+    "${FLIGHTGEAR_ROOT}/src/Navaids/airways.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/fixlist.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/markerbeacon.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/navdb.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/navlist.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/navrecord.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/poidb.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/positioned.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/procedure.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/route.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/routePath.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/waypoint.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/LevelDXML.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/FlightPlan.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/PositionedOctree.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/PolyLine.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/SHPParser.cxx"
+
+    # Add-ons (AddonManager referenced by fg_init)
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/Addon.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/AddonManager.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/AddonMetadataParser.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/AddonResourceProvider.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/AddonVersion.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/contacts.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/exceptions.cxx"
+
 )
