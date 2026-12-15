@@ -279,9 +279,7 @@ set(FLIGHTGEAR_MAIN_SOURCES
     "${FLIGHTGEAR_ROOT}/src/Traffic/TrafficMgr.cxx"
     "${FLIGHTGEAR_ROOT}/src/ATC/atc_mgr.cxx"
 
-    # Canvas / GUI (requis pour DISPLAY group)
-    "${FLIGHTGEAR_ROOT}/src/Canvas/canvas_mgr.cxx"
-    "${FLIGHTGEAR_ROOT}/src/Canvas/gui_mgr.cxx"
+    # Canvas desactive sur Android (pas d'OpenVG) - canvas_mgr/gui_mgr omis.
     "${FLIGHTGEAR_ROOT}/src/Time/light.cxx"
 
     # Model / Aircraft

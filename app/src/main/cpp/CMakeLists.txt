@@ -249,16 +249,8 @@ set_target_properties(simgear_nasal_objects PROPERTIES
     C_STANDARD_REQUIRED ON
 )
 
-# === SimGear canvas, emesary, package, scene (sources manquantes pour le linkage) ===
+# === SimGear sources manquantes pour le linkage (canvas desactive: pas d'OpenVG sur Android) ===
 set(SIMGEAR_ANDROID_EXTRA_SOURCES
-    "${SIMGEAR_ROOT}/simgear/canvas/Canvas.cxx"
-    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasElement.cxx"
-    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasGroup.cxx"
-    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasImage.cxx"
-    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasPath.cxx"
-    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasText.cxx"
-    "${SIMGEAR_ROOT}/simgear/canvas/elements/CanvasMap.cxx"
-    "${SIMGEAR_ROOT}/simgear/canvas/VGInitOperation.cxx"
     "${SIMGEAR_ROOT}/simgear/emesary/Emesary.cxx"
     "${SIMGEAR_ROOT}/simgear/scene/material/Effect.cxx"
     "${SIMGEAR_ROOT}/simgear/scene/material/matlib.cxx"
@@ -279,6 +271,7 @@ target_include_directories(simgear_android_extra_objects PRIVATE
     "${SIMGEAR_ROOT}/simgear/emesary"
     "${SIMGEAR_ROOT}/simgear/scene"
     "${SIMGEAR_ROOT}/simgear/package"
+    "${FGOSG_ROOT}/include"
 )
 target_compile_definitions(simgear_android_extra_objects PRIVATE ANDROID=1)
 
