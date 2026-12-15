@@ -25,4 +25,12 @@ typedef unsigned long long GLuint64;
 #  endif
 #endif
 
+/* Desktop-only GL types used by OSG headers; map to C equivalents on GLES. */
+#ifndef GLdouble
+#define GLdouble double
+#endif
+#ifndef GLclampd
+#define GLclampd double
+#endif
+
 #endif
