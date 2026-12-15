@@ -2,6 +2,10 @@
 
 #include <android/log.h>
 #include <android/native_window.h>
+#include <GLES3/gl3.h>
+
+#include <chrono>
+#include <future>
 
 #define LOG_TAG "EGLManager"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
