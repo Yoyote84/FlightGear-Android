@@ -49,10 +49,41 @@ typedef double GLclampd;
 #ifndef GL_POLYGON
 #define GL_POLYGON 0x0009
 #endif
+#ifndef GL_COMPILE
+#define GL_COMPILE 0x1300
+#endif
+#ifndef GL_DECAL
+#define GL_DECAL 0x2101
+#endif
+#ifndef GL_MODULATE
+#define GL_MODULATE 0x2100
+#endif
+#ifndef GL_ADD
+#define GL_ADD 0x0104
+#endif
 
 /* GL context version (from OSG_GL_CONTEXT_VERSION cmake var). */
 #ifndef OSG_GL_CONTEXT_VERSION
 #define OSG_GL_CONTEXT_VERSION "3.0"
+#endif
+
+/* Legacy OpenGL fixed-function entry points do not exist in GLES; these are
+   compile-time compatibility shims for legacy OSG branches that are disabled
+   at runtime. */
+#ifndef glColor4f
+static inline void glColor4f(float,float,float,float) {}
+#endif
+#ifndef glNormal3f
+static inline void glNormal3f(float,float,float) {}
+#endif
+#ifndef glNewList
+static inline void glNewList(unsigned int,unsigned int) {}
+#endif
+#ifndef glEndList
+static inline void glEndList() {}
+#endif
+#ifndef glCallList
+static inline void glCallList(unsigned int) {}
 #endif
 
 #endif
