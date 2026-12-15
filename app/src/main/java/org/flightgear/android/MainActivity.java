@@ -24,26 +24,21 @@ import java.io.File;
 /**
  * Activité principale de FlightGear Android.
  *
- * Architecture :
- * - Thread UI : Gestion de la vue, SurfaceView, FlightControlsView, cycle de vie Android
+ * Architecture (NOUVELLE - EGL thread-safe) :
+ * - Thread UI : SurfaceView, FlightControlsView, cycle de vie Android
  * - Thread Render (HandlerThread) : Boucle simulation + rendu (nativeRunFrame)
+ *   Ce thread EST le propriétaire unique du contexte EGL via EGLManager.
  * - Thread Data (background) : Préparation FG_ROOT depuis assets
  *
- * Cycle de vie :
- *   onCreate    -> Layout, SurfaceView, FlightControlsView, mode immersif
- *                 Démarre préparation données (thread background)
- *   surfaceCreated -> nativeInit (FG_ROOT, avion) + creation contexte EGL
- *   surfaceChanged  -> redimensionnement
- *   surfaceDestroyed -> release surface
- *   onResume    -> Démarre thread de rendu si surface prête
- *   onPause     -> Arrête thread de rendu, pause simulation
- *   onDestroy   -> Arrêt propre moteur, nettoyage threads
+ * Cycle de vie surface (corrigé) :
+ *   surfaceCreated  -> nativeCreateSurface (bloque jusqu'à création EGL sur thread rendu)
+ *   surfaceChanged  -> nativeResizeSurface
+ *   surfaceDestroyed -> nativeDestroySurface (bloque jusqu'à destruction EGL sur thread rendu)
  *
- * Communication native (JNI) :
- * - nativeInit(fgRoot, aircraft)     : initialise moteur FlightGear
- * - nativeRunFrame()                 : une itération simu+rendu (appelé 60Hz)
- * - nativeSetProperty*()             : commandes tactiles -> Property Tree
- * - nativeShutdown()                 : arrêt propre
+ * Cycle de vie activité :
+ *   onResume    -> nativeResume (si surface existe)
+ *   onPause     -> nativePause
+ *   onDestroy   -> nativeShutdown + arrêt thread rendu
  */
 public class MainActivity extends Activity implements
         FlightControlsView.ControlsListener,
@@ -53,18 +48,18 @@ public class MainActivity extends Activity implements
         System.loadLibrary("flightgear_android");
     }
 
-    // --- JNI Natives ---
+    // --- JNI Natives (NOUVELLE API) ---
     private static native boolean nativeInit(String fgRoot, String aircraft);
-    private static native void nativeSurfaceCreated(Surface surface);
-    private static native void nativeSurfaceChanged(Surface surface, int width, int height);
-    private static native void nativeSurfaceDestroyed();
+    private static native boolean nativeCreateSurface(Surface surface);      // Bloquant
+    private static native void nativeResizeSurface(int width, int height);
+    private static native void nativeDestroySurface();                       // Bloquant
     private static native boolean nativeRunFrame();
     private static native void nativeSetPropertyFloat(String path, double value);
     private static native void nativeSetPropertyBool(String path, boolean value);
     private static native void nativeSetPropertyInt(String path, int value);
-    private static native void nativeShutdown();
     private static native void nativePause();
     private static native void nativeResume();
+    private static native void nativeShutdown();
 
     // --- Vues ---
     private SurfaceView surfaceView;
@@ -72,7 +67,6 @@ public class MainActivity extends Activity implements
     private FrameLayout rootLayout;
 
     // --- État ---
-    private boolean nativeSurfaceReady = false;
     private boolean nativeInitialized = false;
     private boolean dataReady = false;
     private String fgRootPath;
@@ -87,8 +81,6 @@ public class MainActivity extends Activity implements
     private SharedPreferences prefs;
     private static final String PREFS_NAME = "flightgear_prefs";
     private static final String KEY_GRAPHICS_QUALITY = "graphics_quality";
-    private static final String KEY_CONTROLS_SENSITIVITY = "controls_sensitivity";
-    private static final String KEY_SOUND_ENABLED = "sound_enabled";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -96,51 +88,43 @@ public class MainActivity extends Activity implements
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        // Fenêtre plein écran, sans barre de titre, écran allumé
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
                 | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        // Layout racine : SurfaceView (fond) + FlightControlsView (par-dessus)
         rootLayout = new FrameLayout(this);
         rootLayout.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // SurfaceView pour le rendu OpenGL ES
         surfaceView = new SurfaceView(this);
         surfaceView.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         surfaceView.getHolder().addCallback(this);
-        surfaceView.setZOrderMediaOverlay(false); // En arrière-plan
+        surfaceView.setZOrderMediaOverlay(false);
         rootLayout.addView(surfaceView);
 
-        // FlightControlsView par-dessus (transparence, touche events)
         controlsView = new FlightControlsView(this);
         controlsView.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         controlsView.setListener(this);
-        controlsView.setZOrderMediaOverlay(true); // Au premier plan
+        controlsView.setZOrderMediaOverlay(true);
         rootLayout.addView(controlsView);
 
         setContentView(rootLayout);
         enterImmersiveMode();
 
-        // Chemin FG_ROOT
         fgRootPath = DataPreparator.getFgRootPath(this);
 
-        // Préparation asynchrone des données FlightGear
         prepareFlightGearData();
 
-        // Thread de rendu dédié (ne bloque JAMAIS le thread UI)
         renderThread = new HandlerThread("FlightGearRender", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
         renderThread.start();
         renderHandler = new Handler(renderThread.getLooper());
     }
 
-    /** Prépare les données FlightGear depuis assets/flightgear-data */
     private void prepareFlightGearData() {
         if (DataPreparator.isDataReady(this)) {
             onDataReady();
@@ -154,7 +138,6 @@ public class MainActivity extends Activity implements
         DataPreparator.prepareAsync(this, new DataPreparator.ProgressListener() {
             @Override
             public void onProgress(String message, int current, int total) {
-                // Log seulement, pas d'UI depuis thread background
                 android.util.Log.i("FGData", message);
             }
 
@@ -174,10 +157,7 @@ public class MainActivity extends Activity implements
     private void onDataReady() {
         dataReady = true;
         android.util.Log.i("MainActivity", "Données FlightGear prêtes: " + fgRootPath);
-        // Si la surface est déjà prête, initialiser le moteur
-        if (nativeSurfaceReady && !nativeInitialized) {
-            initializeNativeEngine();
-        }
+        // nativeInit sera appelé quand la surface sera créée
     }
 
     private void showDataError(String message) {
@@ -189,38 +169,24 @@ public class MainActivity extends Activity implements
                 .show();
     }
 
-    /** Initialise le moteur natif FlightGear (appelé quand surface + données prêtes) */
-    private void initializeNativeEngine() {
-        if (nativeInitialized || !dataReady || !nativeSurfaceReady) return;
-
-        // Arguments pour fgInitConfig
-        // Note: FG_ROOT est passé via variable d'environnement dans le code natif
-        boolean ok = nativeInit(fgRootPath, currentAircraft);
-        if (ok) {
-            nativeInitialized = true;
-            startRenderLoop();
-            runOnUiThread(() -> Toast.makeText(this,
-                    "FlightGear initialisé - Cessna 172P chargé",
-                    Toast.LENGTH_SHORT).show());
-        } else {
-            runOnUiThread(() -> {
-                Toast.makeText(this,
-                        "Échec initialisation FlightGear (voir logcat)",
-                        Toast.LENGTH_LONG).show();
-            });
-        }
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
         enterImmersiveMode();
-        resumeNativeSurfaceIfAvailable();
+        
+        // Reprendre la simulation si surface existe
+        if (nativeInitialized) {
+            nativeResume();
+            startRenderLoop();
+        }
     }
 
     @Override
     protected void onPause() {
-        pauseNativeSurface();
+        // Pause simulation et arrêt boucle rendu
+        if (nativeInitialized) {
+            nativePause();
+        }
         stopRenderLoop();
         super.onPause();
     }
@@ -264,57 +230,63 @@ public class MainActivity extends Activity implements
         }
     }
 
-    // --- SurfaceHolder.Callback ---
-
-    private void resumeNativeSurfaceIfAvailable() {
-        if (surfaceView == null || nativeSurfaceReady) return;
-
-        SurfaceHolder holder = surfaceView.getHolder();
-        Surface surface = holder.getSurface();
-        if (surface != null && surface.isValid()) {
-            startNativeSurface(surface);
-            android.graphics.Rect frame = holder.getSurfaceFrame();
-            nativeSurfaceChanged(surface, frame.width(), frame.height());
-        }
-    }
-
-    private void startNativeSurface(Surface surface) {
-        if (!nativeSurfaceReady && surface != null && surface.isValid()) {
-            nativeSurfaceCreated(surface);
-            nativeSurfaceReady = true;
-            // Si données prêtes, initialiser le moteur
-            if (dataReady && !nativeInitialized) {
-                initializeNativeEngine();
-            }
-        }
-    }
-
-    private void pauseNativeSurface() {
-        if (nativeSurfaceReady) {
-            nativePause();
-            nativeSurfaceDestroyed();
-            nativeSurfaceReady = false;
-        }
-    }
+    // --- SurfaceHolder.Callback (NOUVEAU FLUX) ---
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        startNativeSurface(holder.getSurface());
+        Surface surface = holder.getSurface();
+        if (surface == null || !surface.isValid()) {
+            return;
+        }
+
+        android.util.Log.i("MainActivity", "surfaceCreated -> nativeCreateSurface (bloquant)");
+
+        // nativeInit si pas encore fait
+        if (!nativeInitialized) {
+            boolean ok = nativeInit(fgRootPath, currentAircraft);
+            if (!ok) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "Échec initialisation FlightGear", Toast.LENGTH_LONG).show());
+                return;
+            }
+            nativeInitialized = true;
+        }
+
+        // Créer la surface EGL (bloque jusqu'à création sur thread rendu)
+        boolean ok = nativeCreateSurface(surface);
+        if (!ok) {
+            runOnUiThread(() -> Toast.makeText(this,
+                    "Échec création surface EGL", Toast.LENGTH_LONG).show());
+            return;
+        }
+
+        // Démarrer la boucle de rendu
+        startRenderLoop();
+
+        runOnUiThread(() -> Toast.makeText(this,
+                "FlightGear initialisé - Cessna 172P chargé", Toast.LENGTH_SHORT).show());
     }
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (nativeSurfaceReady) {
-            nativeSurfaceChanged(holder.getSurface(), width, height);
+        if (nativeInitialized) {
+            nativeResizeSurface(width, height);
         }
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        pauseNativeSurface();
+        android.util.Log.i("MainActivity", "surfaceDestroyed -> nativeDestroySurface (bloquant)");
+        
+        // Arrêter le rendu AVANT de détruire la surface
+        stopRenderLoop();
+        nativePause();
+        
+        // Détruire la surface EGL (bloque jusqu'à destruction sur thread rendu)
+        nativeDestroySurface();
     }
 
-    // --- Boucle de rendu (thread dédié) ---
+    // --- Boucle de rendu (thread dédié, propriétaire du contexte EGL) ---
 
     private void startRenderLoop() {
         if (renderRunning) return;
@@ -334,16 +306,13 @@ public class MainActivity extends Activity implements
         public void run() {
             if (!renderRunning) return;
 
-            // Une itération simulation + rendu (~60 FPS cible)
             boolean keepRunning = nativeRunFrame();
 
-            // Centrage progressif du manche si pas touché
             if (controlsView != null) {
                 controlsView.centerStick();
             }
 
             if (keepRunning && renderRunning) {
-                // ~16.6 ms = 60 FPS
                 renderHandler.postDelayed(this, 16);
             } else {
                 renderRunning = false;
@@ -385,14 +354,13 @@ public class MainActivity extends Activity implements
 
     @Override
     public void onPauseRequested() {
-        // Toggle pause
         if (renderRunning) {
-            pauseNativeSurface();
+            nativePause();
             stopRenderLoop();
             runOnUiThread(() -> Toast.makeText(this, "Simulation en pause", Toast.LENGTH_SHORT).show());
         } else {
-            resumeNativeSurfaceIfAvailable();
-            if (nativeSurfaceReady && nativeInitialized) {
+            if (nativeInitialized) {
+                nativeResume();
                 startRenderLoop();
                 runOnUiThread(() -> Toast.makeText(this, "Simulation reprise", Toast.LENGTH_SHORT).show());
             }
@@ -420,24 +388,23 @@ public class MainActivity extends Activity implements
     }
 
     private void applyGraphicsQuality(int quality) {
-        // Mapper qualité -> propriétés FlightGear
         switch (quality) {
-            case 0: // Faible
+            case 0:
                 nativeSetPropertyBool("/sim/rendering/shadows", false);
                 nativeSetPropertyBool("/sim/rendering/clouds", false);
                 nativeSetPropertyInt("/sim/rendering/shader-quality", 0);
                 break;
-            case 1: // Moyen
+            case 1:
                 nativeSetPropertyBool("/sim/rendering/shadows", false);
                 nativeSetPropertyBool("/sim/rendering/clouds", true);
                 nativeSetPropertyInt("/sim/rendering/shader-quality", 1);
                 break;
-            case 2: // Élevé
+            case 2:
                 nativeSetPropertyBool("/sim/rendering/shadows", true);
                 nativeSetPropertyBool("/sim/rendering/clouds", true);
                 nativeSetPropertyInt("/sim/rendering/shader-quality", 2);
                 break;
-            case 3: // Ultra
+            case 3:
                 nativeSetPropertyBool("/sim/rendering/shadows", true);
                 nativeSetPropertyBool("/sim/rendering/clouds", true);
                 nativeSetPropertyInt("/sim/rendering/shader-quality", 3);

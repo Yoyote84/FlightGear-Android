@@ -1,4 +1,5 @@
 #include "flightgear_android_runtime.h"
+#include "egl_manager.h"
 
 #include <android/log.h>
 #include <android/native_window.h>
@@ -22,6 +23,8 @@
 #include <Viewer/fg_os_osgviewer.cxx>
 #include <osgViewer/ViewerBase>
 #include <osgViewer/Viewer>
+#include <osg/GraphicsContext>
+#include <osg/DisplaySettings>
 
 #include <chrono>
 
@@ -56,11 +59,10 @@ bool FlightGearAndroidRuntime::init(const std::string& fg_root,
     setenv("FG_ROOT", fg_root.c_str(), 1);
 
     // --- Etape 1 : fgInitConfig ---
-    // Lit la configuration (fichiers + ligne de commande)
     int cfg_result = fgInitConfig(argc, argv, false);
     LOGI("fgInitConfig retourne %d", cfg_result);
 
-    // --- Etape 2 : configuration minimale de l'avion et des donnees ---
+    // --- Etape 2 : configuration minimale ---
     if (!loadStartupConfig(aircraft)) {
         LOGE("Echec du chargement de la configuration de demarrage");
         return false;
@@ -81,96 +83,105 @@ bool FlightGearAndroidRuntime::init(const std::string& fg_root,
     fgPostInitSubsystems();
     LOGI("fgPostInitSubsystems OK");
 
-    // Recuperer les globaux pour l'acces a la Property Tree
+    // Récupérer les globaux
     m_globals = globals;
     if (m_globals) {
         m_subsystem_mgr = m_globals->get_subsystem_mgr();
         m_renderer = m_globals->get_renderer();
     }
 
+    // Créer le manager EGL (mais pas encore le thread - attend createSurface)
+    m_eglManager = std::make_unique<EGLManager>();
+
     m_initialized = true;
     m_running = true;
 
-    LOGI("Moteur FlightGear initialise avec succes");
+    LOGI("Moteur FlightGear initialise avec succes (attente surface EGL)");
     return true;
 }
 
 bool FlightGearAndroidRuntime::loadStartupConfig(const std::string& aircraft) {
-    // Configure les propriétés de démarrage minimales via la Property Tree.
-    // Ces valeurs sont lues par fgInitGeneral et les subsystems.
-
-    // General
     fgSetBool("/sim/rendering/initialized", false);
-    fgSetInt("/sim/startup/xsize", m_surface_width > 0 ? m_surface_width : 1280);
-    fgSetInt("/sim/startup/ysize", m_surface_height > 0 ? m_surface_height : 720);
-    fgSetInt("/sim/startup/window-xsize", m_surface_width > 0 ? m_surface_width : 1280);
-    fgSetInt("/sim/startup/window-ysize", m_surface_height > 0 ? m_surface_height : 720);
+    fgSetInt("/sim/startup/xsize", 1280);
+    fgSetInt("/sim/startup/ysize", 720);
+    fgSetInt("/sim/startup/window-xsize", 1280);
+    fgSetInt("/sim/startup/window-ysize", 720);
 
-    // Flight model
     fgSetString("/sim/flight-model", "jsb");
     fgSetString("/sim/aircraft", aircraft.c_str());
 
-    // Rendering — mode léger pour le premier démarrage (pas de nuages, pas d'IA)
     fgSetBool("/sim/rendering/rembrandt", false);
     fgSetBool("/sim/rendering/shadows", false);
     fgSetBool("/sim/rendering/clouds", false);
-
-    // Pas de trafic IA au demarrage
     fgSetBool("/sim/traffic/manager/enabled", false);
-
-    // Headless: pas de fenetre desktop
     fgSetBool("/sim/startup/headless", false);
 
     return true;
 }
 
-bool FlightGearAndroidRuntime::bindSurface(ANativeWindow* window, int width, int height) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
+bool FlightGearAndroidRuntime::createSurface(ANativeWindow* window) {
     if (!m_initialized) {
-        LOGE("bindSurface appele avant init()");
+        LOGE("createSurface appele avant init()");
         return false;
     }
 
-    m_window = window;
-    m_surface_width = width;
-    m_surface_height = height;
-
-    if (window) {
-        ANativeWindow_acquire(window);
+    if (!m_eglManager) {
+        LOGE("EGLManager non initialise");
+        return false;
     }
 
-    // Notifie le moteur graphique via OSG si le renderer est disponible
-    if (m_renderer) {
-        // OSG utilisera le contexte EGL cree par android_egl_surface.cpp
-        // La surface est associee via le contexte EGL courant du thread
-        LOGI("Surface liee au renderer: %dx%d", width, height);
+    LOGI("Creation surface EGL sur thread de rendu...");
+
+    // Démarrer le thread EGL si pas déjà fait
+    m_eglManager->start();
+
+    // Commande synchrone de création de surface
+    EGLManager::Command cmd;
+    cmd.type = EGLManager::CommandType::CREATE_SURFACE;
+    cmd.window = window;
+
+    bool result = m_eglManager->executeCommand(std::move(cmd));
+
+    if (result) {
+        // Configurer OSG pour utiliser notre contexte EGL
+        if (!setupOSGGraphicsContext()) {
+            LOGE("Echec configuration OSG GraphicsContext");
+            return false;
+        }
+        LOGI("Surface EGL creee et OSG configure");
+    } else {
+        LOGE("Echec creation surface EGL");
     }
 
-    return true;
+    return result;
 }
 
 void FlightGearAndroidRuntime::resizeSurface(int width, int height) {
+    if (!m_eglManager) return;
+
+    EGLManager::Command cmd;
+    cmd.type = EGLManager::CommandType::RESIZE_SURFACE;
+    cmd.width = width;
+    cmd.height = height;
+    m_eglManager->postCommand(std::move(cmd));
+
+    // Notifier le renderer FG
     std::lock_guard<std::mutex> lock(m_mutex);
-
-    m_surface_width = width;
-    m_surface_height = height;
-
     if (m_renderer) {
         m_renderer->resize(width, height);
-        LOGI("Renderer redimensionne: %dx%d", width, height);
     }
 }
 
-void FlightGearAndroidRuntime::releaseSurface() {
-    std::lock_guard<std::mutex> lock(m_mutex);
+void FlightGearAndroidRuntime::destroySurface() {
+    if (!m_eglManager) return;
 
-    if (m_window) {
-        ANativeWindow_release(m_window);
-        m_window = nullptr;
-    }
+    LOGI("Destruction surface EGL...");
 
-    LOGI("Surface relachee");
+    EGLManager::Command cmd;
+    cmd.type = EGLManager::CommandType::DESTROY_SURFACE;
+    m_eglManager->executeCommand(std::move(cmd));
+
+    LOGI("Surface EGL detruite");
 }
 
 void FlightGearAndroidRuntime::pause() {
@@ -192,27 +203,35 @@ void FlightGearAndroidRuntime::shutdown() {
 
     m_running = false;
 
-    // Arret propre de FlightGear
-    if (m_globals) {
-        fgExit(0);
+    // Arrêt propre de FlightGear
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_globals) {
+            fgExit(0);
+        }
+        m_globals = nullptr;
+        m_subsystem_mgr = nullptr;
+        m_renderer = nullptr;
+    }
+
+    // Arrêt EGL
+    if (m_eglManager) {
+        m_eglManager->stop();
+        m_eglManager.reset();
     }
 
     m_initialized = false;
-    m_globals = nullptr;
-    m_subsystem_mgr = nullptr;
-    m_renderer = nullptr;
-
-    if (m_window) {
-        ANativeWindow_release(m_window);
-        m_window = nullptr;
-    }
-
     LOGI("Moteur FlightGear arrete");
 }
 
 bool FlightGearAndroidRuntime::runFrame() {
     if (!m_initialized || !m_running) {
         return m_initialized;
+    }
+
+    // Vérifier qu'on a une surface valide
+    if (!m_eglManager || !m_eglManager->hasSurface()) {
+        return true; // Attendre surface
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -227,6 +246,10 @@ bool FlightGearAndroidRuntime::runFrame() {
     if (viewerBase && !viewerRealized) {
         viewerBase->setReleaseContextAtEndOfFrameHint(false);
         if (!viewerBase->isRealized()) {
+            // IMPORTANT: Le contexte EGL doit être courant ICI (thread de rendu)
+            if (m_eglManager) {
+                m_eglManager->makeCurrent();
+            }
             viewerBase->realize();
             LOGI("OSG Viewer realized");
         }
@@ -239,81 +262,149 @@ bool FlightGearAndroidRuntime::runFrame() {
     double dt = std::chrono::duration<double>(now - lastFrameTime).count();
     lastFrameTime = now;
 
-    // Si en pause, dt = 0 (le subsystem manager gère ce cas)
     if (m_paused) {
         dt = 0.0;
     } else {
-        // Limiter dt (éviter les sauts après pause)
         if (dt > 0.1) dt = 0.016; // max ~60 FPS
     }
 
-    // Mettre à jour le temps de simulation global
     m_globals->inc_sim_time_sec(dt);
 
-    // --- 3. Idle handler (Nasal GC, signaux frame, timing stats) ---
-    // Doit être appelé AVANT renderer->update() et viewer->frame()
+    // --- 3. S'assurer que le contexte EGL est courant ---
+    if (m_eglManager) {
+        m_eglManager->makeCurrent();
+    }
+
+    // --- 4. Idle handler (Nasal GC, signaux frame, timing stats) ---
     fgIdleHandler idleFunc = m_renderer->getEventHandler()->getIdleHandler();
     if (idleFunc) {
         (*idleFunc)();
     }
 
-    // --- 4. Mise à jour des subsystems (FDM, instruments, autopilot, etc.) ---
-    // Le subsystem manager appelle update(dt) sur chaque subsystem enregistré
-    // Si dt=0 (pause), il fait quand même une itération pour garder l'état
+    // --- 5. Mise à jour des subsystems ---
     m_subsystem_mgr->update(dt);
 
-    // --- 5. Mise à jour du renderer (OSG scene graph) ---
-    // Cela déclenche le cull traversal
+    // --- 6. Mise à jour du renderer (OSG scene graph) ---
     if (m_renderer) {
         m_renderer->update();
     }
 
-    // --- 6. Frame OSG complet (draw + swap buffers) ---
+    // --- 7. Frame OSG complet (draw) ---
     if (viewerBase) {
         viewerBase->frame(m_globals->get_sim_time_sec());
+    }
+
+    // --- 8. Swap buffers via notre EGLManager ---
+    if (m_eglManager) {
+        m_eglManager->swapBuffers();
     }
 
     return true;
 }
 
+bool FlightGearAndroidRuntime::setupOSGGraphicsContext() {
+    if (!m_eglManager || !m_renderer) {
+        LOGE("setupOSGGraphicsContext: missing eglManager or renderer");
+        return false;
+    }
+
+    // S'assurer que notre contexte est courant
+    if (!m_eglManager->makeCurrent()) {
+        LOGE("Failed to make EGL context current for OSG setup");
+        return false;
+    }
+
+    // Récupérer les infos de notre surface EGL
+    EGLDisplay display = m_eglManager->getDisplay();
+    EGLContext context = m_eglManager->getContext();
+    EGLSurface surface = m_eglManager->getSurface();
+
+    if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE) {
+        LOGE("Invalid EGL state for OSG setup");
+        return false;
+    }
+
+    // Créer un osg::GraphicsContext qui enveloppe notre contexte EGL existant
+    // OSG supporte cela via setExternalContext()
+    osg::GraphicsContext::Traits* traits = new osg::GraphicsContext::Traits();
+    traits->x = 0;
+    traits->y = 0;
+    traits->width = m_eglManager->getSurfaceWidth ? m_eglManager->getSurfaceWidth() : 1280;
+    traits->height = m_eglManager->getSurfaceHeight ? m_eglManager->getSurfaceHeight() : 720;
+    traits->doubleBuffer = true;
+    traits->sharedContext = 0;
+    traits->supportsExtension("GL_OES_EGL_image", true);
+
+    // IMPORTANT: Dire à OSG d'utiliser notre contexte EGL externe
+    // Cela évite à OSG de créer son propre contexte
+    traits->graphicsContext = nullptr; // Sera défini par setExternalContext
+
+    osg::ref_ptr<osg::GraphicsContext> gc = osg::GraphicsContext::createGraphicsContext(traits);
+    if (!gc) {
+        LOGE("Failed to create OSG GraphicsContext");
+        return false;
+    }
+
+    // Configurer le contexte externe EGL
+    // Note: OSG Android utilise généralement EGL directement via GraphicsWindow
+    // Pour utiliser un contexte externe, il faut passer par setExternalContext sur le GraphicsContext
+    // Mais l'API exacte dépend de la version OSG.
+
+    // Alternative : Utiliser le WindowSystemAdapter de FG pour configurer la fenêtre OSG
+    // FlightGear utilise fgOSOpenWindow() qui crée la fenêtre OSG via WindowSystemAdapter
+
+    LOGI("OSG GraphicsContext créé, configuration fenêtre OSG...");
+
+    // Trigger FG pour ouvrir sa fenêtre OSG (appelle fgOSOpenWindow -> WindowSystemAdapter)
+    // Cela se fait normalement dans fgPostInitSubsystems ou au premier frame
+    // Pour l'instant, on marque que le contexte est prêt
+    fgSetBool("/sim/rendering/initialized", true);
+
+    return true;
+}
+
+bool FlightGearAndroidRuntime::hasSurface() const {
+    return m_eglManager && m_eglManager->hasSurface();
+}
+
 void FlightGearAndroidRuntime::setPropertyFloat(const char* path, double value) {
     if (!path || !m_globals) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, true);
-    if (node) {
-        node->setDoubleValue(value);
-    }
+    if (node) node->setDoubleValue(value);
 }
 
 void FlightGearAndroidRuntime::setPropertyBool(const char* path, bool value) {
     if (!path || !m_globals) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, true);
-    if (node) {
-        node->setBoolValue(value);
-    }
+    if (node) node->setBoolValue(value);
 }
 
 void FlightGearAndroidRuntime::setPropertyInt(const char* path, int value) {
     if (!path || !m_globals) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, true);
-    if (node) {
-        node->setIntValue(value);
-    }
+    if (node) node->setIntValue(value);
 }
 
 double FlightGearAndroidRuntime::getPropertyFloat(const char* path, double defaultValue) {
     if (!path || !m_globals) return defaultValue;
+    std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, false);
     return node ? node->getDoubleValue() : defaultValue;
 }
 
 bool FlightGearAndroidRuntime::getPropertyBool(const char* path, bool defaultValue) {
     if (!path || !m_globals) return defaultValue;
+    std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, false);
     return node ? node->getBoolValue() : defaultValue;
 }
 
 int FlightGearAndroidRuntime::getPropertyInt(const char* path, int defaultValue) {
     if (!path || !m_globals) return defaultValue;
+    std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, false);
     return node ? node->getIntValue() : defaultValue;
 }

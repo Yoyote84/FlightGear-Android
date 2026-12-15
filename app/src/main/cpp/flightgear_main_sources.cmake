@@ -110,11 +110,12 @@ set(FLIGHTGEAR_MAIN_SOURCES
 
     # FlightGear Viewer component implementations required by CameraGroup,
     # graphics-context operations and the Android-compatible OSG viewer loop.
+    # NOTE: fg_os_osgviewer.cxx is included directly in flightgear_android_runtime.cpp
+    # to avoid duplicate symbol linkage. Do not add it here.
     "${FLIGHTGEAR_ROOT}/src/Viewer/CameraGroup.cxx"
     "${FLIGHTGEAR_ROOT}/src/Viewer/FGEventHandler.cxx"
     "${FLIGHTGEAR_ROOT}/src/Viewer/WindowBuilder.cxx"
     "${FLIGHTGEAR_ROOT}/src/Viewer/WindowSystemAdapter.cxx"
-    "${FLIGHTGEAR_ROOT}/src/Viewer/fg_os_osgviewer.cxx"
     "${FLIGHTGEAR_ROOT}/src/Viewer/ViewPropertyEvaluator.cxx"
     "${FLIGHTGEAR_ROOT}/src/Viewer/renderer.cxx"
     "${FLIGHTGEAR_ROOT}/src/Viewer/splash.cxx"

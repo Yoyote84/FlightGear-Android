@@ -8,6 +8,7 @@
 #include <mutex>
 #include <atomic>
 #include <memory>
+#include <condition_variable>
 
 // Forward declarations
 class FGGlobals;
@@ -16,17 +17,19 @@ class FGRenderer;
 
 namespace flightgear_android {
 
+class EGLManager;
+
 /**
  * FlightGearAndroidRuntime — initialisation et pilotage du moteur FlightGear
  * sur Android.
  *
- * Responsabilités :
- *  - Configuration de FG_ROOT et des chemins de données
- *  - Appel séquence d'initialisation : fgInitConfig -> fgInitGeneral ->
- *    fgCreateSubsystems -> fgPostInitSubsystems
- *  - Boucle de simulation et de rendu (appelée depuis le thread de rendu)
- *  - Pause / reprise / arrêt propre
- *  - Accès à la Property Tree pour les commandes tactiles (via JNI)
+ * Architecture :
+ * - Thread de rendu unique (owner du contexte EGL via EGLManager)
+ * - Initialisation séquentielle : fgInitConfig -> fgInitGeneral ->
+ *   fgCreateSubsystems -> fgPostInitSubsystems
+ * - Boucle de simulation et de rendu (runFrame) appelée depuis le thread de rendu
+ * - Pause / reprise / arrêt propre
+ * - Accès à la Property Tree pour les commandes tactiles (via JNI, thread-safe)
  */
 class FlightGearAndroidRuntime {
 public:
@@ -38,34 +41,38 @@ public:
     FlightGearAndroidRuntime& operator=(const FlightGearAndroidRuntime&) = delete;
 
     /**
-     * Initialise le moteur FlightGear.
+     * Initialise le moteur FlightGear (sans surface).
      * fg_root : chemin vers les données FlightGear sur l'appareil (FG_ROOT)
      * aircraft : nom de l'avion à charger (ex: "c172p")
      * argc/argv : arguments de ligne de commande passés à fgInitConfig
-     * Retourne true si l'initialisation a reussi.
+     * Retourne true si l'initialisation a réussi.
      */
     bool init(const std::string& fg_root,
               const std::string& aircraft,
               int argc, char** argv);
 
     /**
-     * Lie une surface Android (EGL) au moteur graphique.
-     * Appel depuis le thread UI via JNI quand SurfaceHolder.surfaceCreated.
+     * Crée la surface EGL sur le thread de rendu.
+     * Appelé depuis le thread UI via JNI quand SurfaceHolder.surfaceCreated.
+     * Bloque jusqu'à création effective du contexte EGL.
      */
-    bool bindSurface(ANativeWindow* window, int width, int height);
+    bool createSurface(ANativeWindow* window);
 
     /**
-     * Notifie un changement de taille de surface (rotation, pliage/depliage Z Flip6).
+     * Notifie un changement de taille de surface.
+     * Appelé depuis le thread UI via JNI.
      */
     void resizeSurface(int width, int height);
 
     /**
-     * Relache la surface. Appel quand SurfaceHolder.surfaceDestroyed.
+     * Détruit la surface EGL sur le thread de rendu.
+     * Appelé depuis le thread UI via JNI quand SurfaceHolder.surfaceDestroyed.
+     * Bloque jusqu'à destruction effective.
      */
-    void releaseSurface();
+    void destroySurface();
 
     /**
-     * Pause la simulation (appel onPause). Le rendu s'arrete.
+     * Pause la simulation (appel onPause).
      */
     void pause();
 
@@ -75,21 +82,20 @@ public:
     void resume();
 
     /**
-     * Arret propre du moteur FlightGear.
+     * Arrêt propre du moteur FlightGear et du contexte EGL.
      */
     void shutdown();
 
     /**
      * Une itération de la boucle simulation + rendu.
-     * Doit etre appelee depuis le thread qui possede le contexte EGL.
-     * Retourne false si le moteur demande l'arret.
+     * DOIT être appelée depuis le thread de rendu (qui possède le contexte EGL).
+     * Retourne false si le moteur demande l'arrêt.
      */
     bool runFrame();
 
     /**
-     * Injecte un evenement tactile sur une propriete FlightGear.
-     * Les chemins de propriete suivent la convention Property Tree (ex:
-     * /controls/flight/elevator, /controls/engines/engine[0]/throttle).
+     * Injecte un événement tactile sur une propriété FlightGear.
+     * Thread-safe (utilise mutex).
      */
     void setPropertyFloat(const char* path, double value);
     void setPropertyBool(const char* path, bool value);
@@ -97,6 +103,7 @@ public:
 
     /**
      * Lit une valeur de la Property Tree.
+     * Thread-safe.
      */
     double getPropertyFloat(const char* path, double defaultValue = 0.0);
     bool getPropertyBool(const char* path, bool defaultValue = false);
@@ -104,6 +111,10 @@ public:
 
     bool isInitialized() const { return m_initialized; }
     bool isRunning() const { return m_running.load(); }
+    bool hasSurface() const;
+
+    // Accès au manager EGL pour OSG/FG
+    EGLManager* getEGLManager() { return m_eglManager.get(); }
 
 private:
     bool m_initialized = false;
@@ -115,12 +126,13 @@ private:
     SGSubsystemMgr* m_subsystem_mgr = nullptr;
     FGRenderer* m_renderer = nullptr;
 
-    ANativeWindow* m_window = nullptr;
-    int m_surface_width = 0;
-    int m_surface_height = 0;
+    std::unique_ptr<EGLManager> m_eglManager;
 
-    // Charge la configuration minimale de lancement (aviation, scenery, etc.)
+    // Charge la configuration minimale de lancement
     bool loadStartupConfig(const std::string& aircraft);
+
+    // Intégration OSG : configurer le GraphicsContext pour utiliser notre EGL
+    bool setupOSGGraphicsContext();
 };
 
 } // namespace flightgear_android

@@ -124,7 +124,7 @@ endif()
 # === Librairie partagée Android ===
 add_library(flightgear_android SHARED
     native_bridge.cpp
-    android_egl_surface.cpp
+    egl_manager.cpp
     android_screen_dump.cpp
     flightgear_android_runtime.cpp
 )

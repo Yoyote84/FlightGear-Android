@@ -3,7 +3,6 @@
 #include <android/log.h>
 
 #include "flightgear_android_runtime.h"
-#include "android_egl_surface.h"
 
 #define LOG_TAG "FlightGearJNI"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -13,9 +12,6 @@ namespace {
 
 // Instance unique du runtime FlightGear Android (cycle de vie de l'application)
 flightgear_android::FlightGearAndroidRuntime* g_runtime = nullptr;
-
-// Arguments de ligne de commande passes a fgInitConfig (construits depuis Java)
-jobject g_java_args_ref = nullptr;
 
 } // namespace
 
@@ -34,14 +30,12 @@ Java_org_flightgear_android_MainActivity_nativeInit(JNIEnv* env, jclass,
     const char* root_cstr = env->GetStringUTFChars(fgRoot, nullptr);
     const char* aircraft_cstr = env->GetStringUTFChars(aircraft, nullptr);
 
-    // Arguments minimaux passes a fgInitConfig
-    // headless = pas de fenetre desktop, configuration chargee depuis FG_ROOT
     const char* argv[] = {
         "flightgear-android",
         "--fg-root", root_cstr,
         "--aircraft", aircraft_cstr,
-        "--disable-sound",        // son active en phase ultérieure
-        "--disable-traffic",      // pas de trafic IA au demarrage
+        "--disable-sound",
+        "--disable-traffic",
         nullptr
     };
     int argc = 0;
@@ -65,81 +59,47 @@ Java_org_flightgear_android_MainActivity_nativeInit(JNIEnv* env, jclass,
 }
 
 // ---------------------------------------------------------------------------
-// Gestion de la surface graphique (EGL)
+// Gestion de la surface graphique (EGL) - NOUVELLE ARCHITECTURE
 // ---------------------------------------------------------------------------
-extern "C" JNIEXPORT void JNICALL
-Java_org_flightgear_android_MainActivity_nativeSurfaceCreated(JNIEnv* env, jclass, jobject surface) {
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_flightgear_android_MainActivity_nativeCreateSurface(JNIEnv* env, jclass, jobject surface) {
+    if (!g_runtime) {
+        LOGE("nativeCreateSurface: runtime non initialise");
+        return JNI_FALSE;
+    }
+
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
-
-    if (g_runtime) {
-        // La taille sera mise a jour par nativeSurfaceChanged
-        g_runtime->bindSurface(window, 0, 0);
-    } else {
-        // Fallback: creer le contexte EGL meme si le moteur n'est pas encore initialise
-        fg_android_surface_created(window);
+    if (!window) {
+        LOGE("nativeCreateSurface: ANativeWindow_fromSurface returned null");
+        return JNI_FALSE;
     }
 
-    if (window) {
-        ANativeWindow_release(window);
-    }
+    LOGI("Creation surface EGL via JNI...");
+    bool ok = g_runtime->createSurface(window);
+
+    // IMPORTANT: On NE libère PAS la fenêtre ici ! 
+    // Le runtime/EglManager en prend la propriété et la libérera dans destroySurface.
+    // ANativeWindow_fromSurface incrémente le refcount, on ne fait PAS ANativeWindow_release ici.
+
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_flightgear_android_MainActivity_nativeSurfaceChanged(JNIEnv*, jclass, jobject, jint width, jint height) {
-    fg_android_surface_changed(width, height);
-
-    if (g_runtime) {
-        g_runtime->resizeSurface(width, height);
-    }
+Java_org_flightgear_android_MainActivity_nativeResizeSurface(JNIEnv*, jclass, jint width, jint height) {
+    if (!g_runtime) return;
+    g_runtime->resizeSurface(width, height);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_flightgear_android_MainActivity_nativeSurfaceDestroyed(JNIEnv*, jclass) {
-    if (g_runtime) {
-        g_runtime->releaseSurface();
-    } else {
-        fg_android_surface_destroyed();
-    }
+Java_org_flightgear_android_MainActivity_nativeDestroySurface(JNIEnv*, jclass) {
+    if (!g_runtime) return;
+    LOGI("Destruction surface EGL via JNI...");
+    g_runtime->destroySurface();
 }
 
 // ---------------------------------------------------------------------------
 // Cycle de vie de la simulation
 // ---------------------------------------------------------------------------
-extern "C" JNIEXPORT void JNICALL
-Java_org_flightgear_android_MainActivity_nativeStartSimulation(JNIEnv*, jclass) {
-    if (!g_runtime) {
-        LOGE("nativeStartSimulation appele avant nativeInit");
-        return;
-    }
-    g_runtime->resume();
-    LOGI("Simulation demarree");
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_org_flightgear_android_MainActivity_nativePauseSimulation(JNIEnv*, jclass) {
-    if (!g_runtime) return;
-    g_runtime->pause();
-    LOGI("Simulation en pause");
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_org_flightgear_android_MainActivity_nativeResumeSimulation(JNIEnv*, jclass) {
-    if (!g_runtime) return;
-    g_runtime->resume();
-    LOGI("Simulation reprise");
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_org_flightgear_android_MainActivity_nativeShutdown(JNIEnv*, jclass) {
-    if (g_runtime) {
-        g_runtime->shutdown();
-        delete g_runtime;
-        g_runtime = nullptr;
-        LOGI("Moteur FlightGear arrete");
-    }
-}
-
-// Pause / Resume (appelés depuis onPause/onResume Java)
 extern "C" JNIEXPORT void JNICALL
 Java_org_flightgear_android_MainActivity_nativePause(JNIEnv*, jclass) {
     if (g_runtime) {
@@ -153,6 +113,16 @@ Java_org_flightgear_android_MainActivity_nativeResume(JNIEnv*, jclass) {
     if (g_runtime) {
         g_runtime->resume();
         LOGI("Simulation reprise (JNI)");
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_flightgear_android_MainActivity_nativeShutdown(JNIEnv*, jclass) {
+    if (g_runtime) {
+        g_runtime->shutdown();
+        delete g_runtime;
+        g_runtime = nullptr;
+        LOGI("Moteur FlightGear arrete");
     }
 }
 
