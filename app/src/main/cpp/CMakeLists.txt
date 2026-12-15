@@ -130,6 +130,15 @@ add_library(flightgear_android SHARED
     flightgear_android_runtime.cpp
 )
 
+# === SQLite3 embarqué (FlightGear, 3rdparty) ===
+add_library(fgsqlite3 STATIC "${FLIGHTGEAR_ROOT}/3rdparty/sqlite3/sqlite3.c")
+target_compile_definitions(fgsqlite3 PRIVATE SQLITE_OMIT_LOAD_EXTENSION NDEBUG)
+target_include_directories(fgsqlite3 PUBLIC "${FLIGHTGEAR_ROOT}/3rdparty/sqlite3")
+
+# === Mongoose (HTTP daemon FlightGear, 3rdparty) ===
+add_library(fgmongoose STATIC "${FLIGHTGEAR_ROOT}/3rdparty/mongoose/mongoose.c")
+target_include_directories(fgmongoose PUBLIC "${FLIGHTGEAR_ROOT}/3rdparty/mongoose")
+
 # cJSON (embarqué dans FlightGear)
 add_library(flightgear_cjson OBJECT "${FLIGHTGEAR_CJSON_ROOT}/cJSON.c")
 target_include_directories(flightgear_cjson PRIVATE "${FLIGHTGEAR_CJSON_ROOT}")
@@ -155,6 +164,8 @@ target_include_directories(flightgear_main_objects PRIVATE
     "${FLIGHTGEAR_ROOT}/src/Navaids"
     "${FLIGHTGEAR_ROOT}/src/Add-ons"
     "${FLIGHTGEAR_ROOT}/src/Time"
+    "${FLIGHTGEAR_ROOT}/3rdparty/sqlite3"
+    "${FLIGHTGEAR_ROOT}/3rdparty/mongoose"
 )
 target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
 
@@ -312,6 +323,8 @@ target_link_libraries(flightgear_android PRIVATE
     simgear_nasal_objects
     simgear_android_extra_objects
     osg_android_viewer_objects
+    fgsqlite3
+    fgmongoose
     "${CURL_ANDROID_LIBRARY}"
     android log EGL GLESv3 z
 )
