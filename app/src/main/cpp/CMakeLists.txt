@@ -175,7 +175,7 @@ target_include_directories(flightgear_main_objects PRIVATE
     "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim"
     "${OSG_GENERATED_STATIC_DIR}"
 )
-target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
+target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1 'DJSBSIM_VERSION="FlightGear Android port"')
 
 # === SimGear structure ===
 set(SIMGEAR_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/simgear")
