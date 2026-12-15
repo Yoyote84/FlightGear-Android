@@ -25,12 +25,29 @@ typedef unsigned long long GLuint64;
 #  endif
 #endif
 
-/* Desktop-only GL types used by OSG headers; map to C equivalents on GLES. */
+/* Desktop-only GL types used by OSG headers; map to C equivalents on GLES.
+   Use typedef (not #define) so that overloads like apply(GLdouble&) keep
+   distinct signatures from apply(GLfloat&). */
 #ifndef GLdouble
-#define GLdouble double
+typedef double GLdouble;
 #endif
 #ifndef GLclampd
-#define GLclampd double
+typedef double GLclampd;
+#endif
+
+/* OpenGL desktop enums missing from GLES3, used by OSG headers (Array,
+   PrimitiveSet, Uniform, Drawable...). Values from the GL spec. */
+#ifndef GL_DOUBLE
+#define GL_DOUBLE 0x140A
+#endif
+#ifndef GL_QUADS
+#define GL_QUADS 0x0007
+#endif
+#ifndef GL_QUAD_STRIP
+#define GL_QUAD_STRIP 0x0008
+#endif
+#ifndef GL_POLYGON
+#define GL_POLYGON 0x0009
 #endif
 
 #endif
