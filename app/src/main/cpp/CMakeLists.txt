@@ -152,7 +152,6 @@ target_include_directories(flightgear_cjson PRIVATE "${FLIGHTGEAR_CJSON_ROOT}")
 include("${CMAKE_CURRENT_LIST_DIR}/flightgear_main_sources.cmake")
 add_library(flightgear_main_objects OBJECT ${FLIGHTGEAR_MAIN_SOURCES})
 target_include_directories(flightgear_main_objects PRIVATE
-    "${CMAKE_CURRENT_LIST_DIR}/android_netinet"
     "${FLIGHTGEAR_GENERATED_DIR}"
     "${OSG_GENERATED_STATIC_DIR}"
     "${OSG_GENERATED_DIR}"
@@ -177,7 +176,6 @@ target_include_directories(flightgear_main_objects PRIVATE
     "${OSG_GENERATED_STATIC_DIR}"
 )
 target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1 JSBSIM_VERSION="FlightGear Android port")
-target_compile_options(flightgear_main_objects PRIVATE -include in.h)
 
 # === SimGear structure ===
 set(SIMGEAR_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/simgear")
