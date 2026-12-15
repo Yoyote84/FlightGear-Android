@@ -288,7 +288,4 @@ set(FLIGHTGEAR_MAIN_SOURCES
     "${FLIGHTGEAR_ROOT}/src/Model/modelmgr.cxx"
     "${FLIGHTGEAR_ROOT}/src/Model/acmodel.cxx"
 
-    # Sound (Voice/Com - désactivé au démarrage mais requis pour linkage)
-    "${FLIGHTGEAR_ROOT}/src/Sound/voice.cxx"
-    "${FLIGHTGEAR_ROOT}/src/Network/fgcom.cxx"
 )
