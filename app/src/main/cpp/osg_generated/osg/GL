@@ -180,11 +180,11 @@ static inline void glColorMaterial(GLenum,GLenum) {}
 #ifndef glShadeModel
 static inline void glShadeModel(GLenum) {}
 #endif
-#ifndef glLoadMatrixf
-static inline void glLoadMatrixf(const GLfloat*) {}
+#ifndef glMatrixMode
+static inline void glMatrixMode(GLenum) {}
 #endif
-#ifndef glLoadMatrixd
-static inline void glLoadMatrixd(const GLdouble*) {}
+#ifndef glLoadMatrix
+static inline void glLoadMatrix(const GLfloat*) {}
 #endif
 
 #endif
