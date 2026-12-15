@@ -380,4 +380,28 @@ elif new not in text:
     raise SystemExit("Unexpected groundcache.cxx: toVec3d(toSG(bound._center)) not found")
 PY
 
+# SimGear's Effect.cxx uses local variables named 'near' and 'far', which are
+# macros on some platforms (e.g. defined by OpenGL/OSG headers). Rename them
+# to avoid macro expansion breaking the build.
+python3 - "$DEPS/simgear/simgear/scene/material/Effect.cxx" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+replacements = [
+    ("double near = 0.0;", "double zNear = 0.0;"),
+    ("near = pnear->getValue<double>();", "zNear = pnear->getValue<double>();"),
+    ("double far = 1.0;", "double zFar = 1.0;"),
+    ("far = pfar->getValue<double>();", "zFar = pfar->getValue<double>();"),
+    ("depth->setZNear(near);", "depth->setZNear(zNear);"),
+    ("depth->setZFar(far);", "depth->setZFar(zFar);"),
+]
+for old, new in replacements:
+    if old not in text:
+        raise SystemExit(f"Unexpected Effect.cxx: {old!r} not found")
+    text = text.replace(old, new, 1)
+path.write_text(text, encoding="utf-8")
+PY
+
 echo "FlightGear Android native sources prepared under $DEPS"
