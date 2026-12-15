@@ -101,6 +101,23 @@ typedef double GLclampd;
 #ifndef GL_TEXTURE_COORD_ARRAY
 #define GL_TEXTURE_COORD_ARRAY 0x8078
 #endif
+/* OES texture internal-format enums used by OSG Texture.cpp. */
+#ifndef GL_RGB8_OES
+#define GL_RGB8_OES 0x8B51
+#endif
+#ifndef GL_RGBA8_OES
+#define GL_RGBA8_OES 0x8B58
+#endif
+#ifndef GL_POINT_SPRITE_OES
+#define GL_POINT_SPRITE_OES 0x8861
+#endif
+/* Fixed-function matrix modes absent from GLES3. */
+#ifndef GL_PROJECTION
+#define GL_PROJECTION 0x1701
+#endif
+#ifndef GL_MODELVIEW
+#define GL_MODELVIEW 0x1700
+#endif
 
 /* GL context version (from OSG_GL_CONTEXT_VERSION cmake var). */
 #ifndef OSG_GL_CONTEXT_VERSION
@@ -162,6 +179,12 @@ static inline void glColorMaterial(GLenum,GLenum) {}
 #endif
 #ifndef glShadeModel
 static inline void glShadeModel(GLenum) {}
+#endif
+#ifndef glLoadMatrixf
+static inline void glLoadMatrixf(const GLfloat*) {}
+#endif
+#ifndef glLoadMatrixd
+static inline void glLoadMatrixd(const GLdouble*) {}
 #endif
 
 #endif
