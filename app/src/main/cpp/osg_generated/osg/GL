@@ -50,4 +50,9 @@ typedef double GLclampd;
 #define GL_POLYGON 0x0009
 #endif
 
+/* GL context version (from OSG_GL_CONTEXT_VERSION cmake var). */
+#ifndef OSG_GL_CONTEXT_VERSION
+#define OSG_GL_CONTEXT_VERSION "3.0"
+#endif
+
 #endif
