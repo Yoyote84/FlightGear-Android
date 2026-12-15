@@ -42,6 +42,7 @@ require_runtime_included_source() {
   local runtime_name
   local include_count
   local runtime_entry_count
+  local compiled_path
 
   require_file "$FG/$relative"
   require_file "$runtime_source"
@@ -59,7 +60,15 @@ require_runtime_included_source() {
     failures=$((failures + 1))
   fi
 
-  if grep -Eq '^[[:space:]]*"?\$\{FLIGHTGEAR_ROOT\}/src/Viewer/fg_os_osgviewer[.]cxx"?[[:space:]]*
+  compiled_path='" ${FLIGHTGEAR_ROOT}/src/Viewer/fg_os_osgviewer.cxx "'
+  compiled_path="${compiled_path//\" /\\"}"
+  compiled_path="${compiled_path// \"/\\"}"
+  if grep -Fqx "$compiled_path" "$SOURCES"; then
+    echo "DUPLICATE source entry: $relative is included by $runtime_name and must not be compiled separately" >&2
+    failures=$((failures + 1))
+  fi
+}
+
 # The implementations named below are pinned by the repository's gitlinks.
 # Verify both the on-disk upstream file and its inclusion in the Android link.
 for item in \
@@ -83,62 +92,6 @@ done
 require_runtime_included_source \
   "src/Viewer/fg_os_osgviewer.cxx" \
   "$ROOT/app/src/main/cpp/flightgear_android_runtime.cpp"
-
-for item in \
-  bitslib.c code.c codegen.c gc.c hash.c iolib.c lex.c lib.c \
-  mathlib.c misc.c parse.c string.c thread-posix.c threadlib.c \
-  utf8lib.c vector.c unixlib.c thread-win32.c NasalEmesaryInterface.cxx; do
-  require_nasal_source "$item"
-done
-
-if ! grep -Fq "android_screen_dump.cpp" "$CMAKE"; then
-  echo "Android GLES screen-dump implementation is not added to CMake" >&2
-  failures=$((failures + 1))
-fi
-if [[ ! -f "$ROOT/app/src/main/cpp/android_screen_dump.cpp" ]]; then
-  echo "Android GLES screen-dump implementation file is missing" >&2
-  failures=$((failures + 1))
-fi
-
-if ! grep -Fq "add_library(simgear_nasal_objects OBJECT" "$CMAKE"; then
-  echo "Nasal object target is missing from CMake" >&2
-  failures=$((failures + 1))
-fi
-if ! grep -Fq "simgear_nasal_objects" "$CMAKE"; then
-  echo "Nasal objects are not linked into flightgear_android" >&2
-  failures=$((failures + 1))
-fi
-
-if (( failures > 0 )); then
-  echo "Native source coverage failed with $failures missing integration item(s)." >&2
-  exit 1
-fi
-
-echo "Pinned FlightGear, OpenSceneGraph, and Nasal source coverage verified."
- "$SOURCES"; then
-    echo "DUPLICATE source entry: $relative is already included by $runtime_name and must not be compiled separately" >&2
-    failures=$((failures + 1))
-  fi
-}
-
-# The implementations named below are pinned by the repository's gitlinks.
-# Verify both the on-disk upstream file and its inclusion in the Android link.
-for item in \
-  "src/osg/OperationThread.cpp" \
-  "src/osg/GraphicsThread.cpp" \
-  "src/osg/View.cpp"; do
-  require_file "$OSG/$item"
-  require_cmake_source "${item##*/}"
-done
-
-for item in \
-  "src/Viewer/CameraGroup.cxx" \
-  "src/Viewer/WindowSystemAdapter.cxx" \
-  "src/Viewer/fg_os_osgviewer.cxx" \
-  "src/GUI/MouseCursor.cxx"; do
-  require_file "$FG/$item"
-  require_cmake_source "$item"
-done
 
 for item in \
   bitslib.c code.c codegen.c gc.c hash.c iolib.c lex.c lib.c \
