@@ -269,8 +269,8 @@ set(FLIGHTGEAR_MAIN_SOURCES
     # AirportDynamicsManager
     "${FLIGHTGEAR_ROOT}/src/Airports/airportdynamicsmanager.cxx"
 
-    # SGPerformanceMonitor (SimGear)
-    "${SIMGEAR_ROOT}/simgear/structure/SGPerfMon.cxx"
+    # SGPerformanceMonitor (SimGear) - already in simgear_structure_objects
+    # "${SIMGEAR_ROOT}/simgear/structure/SGPerfMon.cxx"
 
     # AI/Traffic/Multiplayer (requis par fgCreateSubsystems)
     "${FLIGHTGEAR_ROOT}/src/AIModel/AIManager.cxx"
