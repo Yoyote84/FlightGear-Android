@@ -166,6 +166,7 @@ target_include_directories(flightgear_main_objects PRIVATE
     "${FLIGHTGEAR_ROOT}/src/Time"
     "${FLIGHTGEAR_ROOT}/3rdparty/sqlite3"
     "${FLIGHTGEAR_ROOT}/3rdparty/mongoose"
+    "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim"
 )
 target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
 

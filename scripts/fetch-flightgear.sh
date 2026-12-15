@@ -191,4 +191,19 @@ elif new not in text:
     raise SystemExit("Unexpected scenery.cxx: toVec3d(toSG(bound._center)) not found")
 PY
 
+# Idem dans FDM/groundcache.cxx (BVHNode::testBoundingSphere).
+python3 - "$DEPS/flightgear/src/FDM/groundcache.cxx" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = 'toVec3d(toSG(bound._center))'
+new = 'toSG(bound._center)'
+if old in text:
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+elif new not in text:
+    raise SystemExit("Unexpected groundcache.cxx: toVec3d(toSG(bound._center)) not found")
+PY
+
 echo "FlightGear Android native sources prepared under $DEPS"
