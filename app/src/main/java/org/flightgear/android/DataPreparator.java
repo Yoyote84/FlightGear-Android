@@ -95,15 +95,32 @@ public class DataPreparator {
         File targetDir = new File(context.getFilesDir(), FG_DATA_DIR);
         AssetManager assets = context.getAssets();
 
-        // Vérifier si déjà préparé (fichier marqueur)
+        // Vérifier si déjà préparé (fichier marqueur + données réellement présentes)
         File marker = new File(targetDir, ".prepared");
-        if (marker.exists() && targetDir.exists() && targetDir.isDirectory()) {
+        File aircraftSet = new File(targetDir, "Aircraft/c172p/c172p-set.xml");
+        if (marker.exists() && targetDir.exists() && targetDir.isDirectory()
+                && aircraftSet.isFile()) {
             Log.i(TAG, "FG_ROOT déjà préparé: " + targetDir.getAbsolutePath());
             return true;
+        }
+        if (marker.exists() && !aircraftSet.isFile()) {
+            // Marqueur obsolète (ancienne version qui annonçait un faux succès).
+            Log.w(TAG, "Marqueur .prepared obsolète, nouvelle préparation");
+            //noinspection ResultOfMethodCallIgnored
+            marker.delete();
         }
 
         Log.i(TAG, "Préparation FG_ROOT dans: " + targetDir.getAbsolutePath());
         targetDir.mkdirs();
+
+        // Refuser explicitement un APK sans données embarquées : auparavant le
+        // marqueur .prepared était écrit même si assets/flightgear-data était
+        // absent, ce qui annonçait un faux succès (défaut D15 du rapport).
+        String[] rootEntries = assets.list(ASSETS_SOURCE);
+        if (rootEntries == null || rootEntries.length == 0) {
+            Log.e(TAG, "assets/" + ASSETS_SOURCE + " est absent ou vide");
+            return false;
+        }
 
         int total = REQUIRED_PATHS.length;
         int current = 0;
@@ -118,6 +135,12 @@ public class DataPreparator {
                 Log.i(TAG, "Copie [" + cur + "/" + total + "]: " + path);
             }
             copyAssetDir(assets, ASSETS_SOURCE + "/" + path, new File(targetDir, path).getAbsolutePath());
+        }
+
+        // Validation réelle avant d'écrire le marqueur.
+        if (!aircraftSet.isFile()) {
+            Log.e(TAG, "Données incomplètes: " + aircraftSet.getAbsolutePath() + " absent");
+            return false;
         }
 
         // Créer fichier marqueur

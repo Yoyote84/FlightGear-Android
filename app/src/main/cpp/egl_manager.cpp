@@ -4,8 +4,7 @@
 #include <android/native_window.h>
 #include <GLES3/gl3.h>
 
-#include <chrono>
-#include <future>
+#include <cstring>
 
 #define LOG_TAG "EGLManager"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -14,238 +13,87 @@
 
 namespace flightgear_android {
 
+namespace {
+
+const char* eglErrorName(EGLint error) {
+    switch (error) {
+        case EGL_SUCCESS: return "EGL_SUCCESS";
+        case EGL_BAD_DISPLAY: return "EGL_BAD_DISPLAY";
+        case EGL_NOT_INITIALIZED: return "EGL_NOT_INITIALIZED";
+        case EGL_BAD_CONFIG: return "EGL_BAD_CONFIG";
+        case EGL_BAD_CONTEXT: return "EGL_BAD_CONTEXT";
+        case EGL_BAD_SURFACE: return "EGL_BAD_SURFACE";
+        case EGL_BAD_ATTRIBUTE: return "EGL_BAD_ATTRIBUTE";
+        case EGL_BAD_MATCH: return "EGL_BAD_MATCH";
+        case EGL_BAD_ACCESS: return "EGL_BAD_ACCESS";
+        case EGL_BAD_NATIVE_WINDOW: return "EGL_BAD_NATIVE_WINDOW";
+        case EGL_BAD_ALLOC: return "EGL_BAD_ALLOC";
+        case EGL_CONTEXT_LOST: return "EGL_CONTEXT_LOST";
+        default: return "EGL_UNKNOWN_ERROR";
+    }
+}
+
+} // namespace
+
 EGLManager::EGLManager() = default;
 
 EGLManager::~EGLManager() {
-    stop();
-}
-
-void EGLManager::start() {
-    if (m_running.exchange(true)) {
-        LOGW("EGLManager already started");
-        return;
-    }
-    m_thread = std::thread(&EGLManager::runLoop, this);
-    LOGI("EGLManager thread started");
-}
-
-void EGLManager::stop() {
-    if (!m_running.exchange(false)) {
-        return;
-    }
-
-    // Envoyer commande d'arrêt synchrone
-    Command shutdownCmd;
-    shutdownCmd.type = CommandType::SHUTDOWN;
-    std::unique_lock<std::mutex> lock(m_mutex);
-    m_commandQueue.push(std::move(shutdownCmd));
-    m_cv.notify_one();
-    lock.unlock();
-
-    if (m_thread.joinable()) {
-        m_thread.join();
-    }
-    LOGI("EGLManager thread stopped");
-}
-
-void EGLManager::postCommand(Command&& cmd) {
-    if (!m_running.load()) {
-        LOGE("postCommand: EGLManager not running");
-        if (cmd.callback) cmd.callback(false);
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_commandQueue.push(std::move(cmd));
-    }
-    m_cv.notify_one();
-}
-
-bool EGLManager::executeCommand(Command&& cmd) {
-    if (!m_running.load()) {
-        LOGE("executeCommand: EGLManager not running");
-        return false;
-    }
-
-    std::promise<bool> promise;
-    auto future = promise.get_future();
-
-    cmd.callback = [&promise](bool result) { promise.set_value(result); };
-
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_commandQueue.push(std::move(cmd));
-    }
-    m_cv.notify_one();
-
-    // Attendre le résultat (avec timeout de sécurité)
-    auto status = future.wait_for(std::chrono::seconds(5));
-    if (status == std::future_status::timeout) {
-        LOGE("executeCommand: timeout waiting for command completion");
-        return false;
-    }
-    return future.get();
-}
-
-bool EGLManager::hasSurface() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_surface != EGL_NO_SURFACE && m_window != nullptr;
-}
-
-bool EGLManager::hasContext() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_context != EGL_NO_CONTEXT && m_display != EGL_NO_DISPLAY;
-}
-
-EGLDisplay EGLManager::getDisplay() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_display;
-}
-
-EGLContext EGLManager::getContext() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_context;
-}
-
-EGLSurface EGLManager::getSurface() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_surface;
-}
-
-int EGLManager::getSurfaceWidth() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_surfaceWidth;
-}
-
-int EGLManager::getSurfaceHeight() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_surfaceHeight;
-}
-
-bool EGLManager::makeCurrent() {
-    // Doit être appelé depuis le thread EGL
-    if (m_display == EGL_NO_DISPLAY || m_context == EGL_NO_CONTEXT || m_surface == EGL_NO_SURFACE) {
-        return false;
-    }
-    return eglMakeCurrent(m_display, m_surface, m_surface, m_context) == EGL_TRUE;
-}
-
-void EGLManager::releaseCurrent() {
+    // Le propriétaire doit avoir appelé destroySurface() depuis le thread de
+    // rendu. On ne touche à EGL ici que si c'est bien ce thread.
     if (m_display != EGL_NO_DISPLAY) {
-        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (checkOwner("~EGLManager")) {
+            destroySurface();
+        } else {
+            LOGE("~EGLManager: contexte encore actif mais thread non proprietaire - fuite assumee");
+        }
     }
 }
 
-bool EGLManager::swapBuffers() {
-    if (m_display == EGL_NO_DISPLAY || m_surface == EGL_NO_SURFACE) {
-        return false;
+bool EGLManager::checkOwner(const char* operation) const {
+    const std::thread::id current = std::this_thread::get_id();
+    if (m_owner == std::thread::id()) {
+        m_owner = current;
+        return true;
     }
-    return eglSwapBuffers(m_display, m_surface) == EGL_TRUE;
-}
-
-void EGLManager::runLoop() {
-    LOGI("EGL thread loop started");
-
-    while (m_running.load()) {
-        Command cmd;
-        {
-            std::unique_lock<std::mutex> lock(m_mutex);
-            m_cv.wait(lock, [this] { return !m_commandQueue.empty() || !m_running.load(); });
-
-            if (!m_running.load() && m_commandQueue.empty()) {
-                break;
-            }
-
-            if (m_commandQueue.empty()) {
-                continue;
-            }
-
-            cmd = std::move(m_commandQueue.front());
-            m_commandQueue.pop();
-        }
-
-        bool result = processCommand(cmd);
-
-        if (cmd.callback) {
-            cmd.callback(result);
-        }
-
-        // Si commande SHUTDOWN, sortir de la boucle
-        if (cmd.type == CommandType::SHUTDOWN) {
-            break;
-        }
-    }
-
-    // Nettoyage final si nécessaire
-    if (m_display != EGL_NO_DISPLAY) {
-        destroyEglContext();
-    }
-
-    LOGI("EGL thread loop exited");
-}
-
-bool EGLManager::processCommand(Command& cmd) {
-    switch (cmd.type) {
-        case CommandType::CREATE_SURFACE:
-            return createEglContext(cmd.window);
-
-        case CommandType::RESIZE_SURFACE:
-            return resizeEglSurface(cmd.width, cmd.height);
-
-        case CommandType::DESTROY_SURFACE:
-            destroyEglContext();
+    if (m_owner != current) {
+        // Un nouveau thread de rendu peut reprendre la main uniquement si tout
+        // l'état EGL a été détruit (recréation d'activité dans le même
+        // processus). Tant qu'une surface/contexte existe, le propriétaire est
+        // exclusif.
+        if (!m_hasSurface.load(std::memory_order_acquire) &&
+            !m_hasContext.load(std::memory_order_acquire) &&
+            !m_current.load(std::memory_order_acquire)) {
+            m_owner = current;
             return true;
-
-        case CommandType::MAKE_CURRENT:
-            return makeCurrent();
-
-        case CommandType::SWAP_BUFFERS:
-            return swapBuffers();
-
-        case CommandType::SHUTDOWN:
-            destroyEglContext();
-            return true;
-
-        default:
-            LOGW("Unknown command type: %d", static_cast<int>(cmd.type));
-            return false;
-    }
-}
-
-bool EGLManager::createEglContext(ANativeWindow* window) {
-    if (!window) {
-        LOGE("createEglContext: null window");
+        }
+        LOGE("%s appele hors du thread proprietaire du contexte EGL", operation);
         return false;
     }
+    return true;
+}
 
-    // Détruire l'ancien contexte s'il existe
+bool EGLManager::initializeDisplay() {
     if (m_display != EGL_NO_DISPLAY) {
-        destroyEglContext();
+        return true;
     }
 
-    // Acquérir la fenêtre
-    if (m_window) {
-        ANativeWindow_release(m_window);
-    }
-    ANativeWindow_acquire(window);
-    m_window = window;
-
-    // Obtenir l'affichage EGL
     m_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (m_display == EGL_NO_DISPLAY) {
-        LOGE("eglGetDisplay failed: 0x%x", eglGetError());
+        LOGE("eglGetDisplay a echoue: %s", eglErrorName(eglGetError()));
         return false;
     }
 
-    EGLint major = 0, minor = 0;
+    EGLint major = 0;
+    EGLint minor = 0;
     if (!eglInitialize(m_display, &major, &minor)) {
-        LOGE("eglInitialize failed: 0x%x", eglGetError());
+        LOGE("eglInitialize a echoue: %s", eglErrorName(eglGetError()));
+        m_display = EGL_NO_DISPLAY;
         return false;
     }
-    LOGI("EGL initialized: %d.%d", major, minor);
+    LOGI("EGL initialise: %d.%d", major, minor);
 
-    // Choisir la configuration
-    const EGLint configAttribs[] = {
+    // GLES 3 d'abord, repli GLES 2 si le pilote refuse la configuration.
+    const EGLint es3Attribs[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
@@ -254,107 +102,232 @@ bool EGLManager::createEglContext(ANativeWindow* window) {
         EGL_STENCIL_SIZE, 8,
         EGL_NONE
     };
-
-    EGLConfig config = nullptr;
-    EGLint count = 0;
-    if (!eglChooseConfig(m_display, configAttribs, &config, 1, &count) || count == 0) {
-        LOGE("eglChooseConfig failed: 0x%x", eglGetError());
-        return false;
-    }
-    m_config = config;
-
-    // Créer le contexte OpenGL ES 3.0
-    const EGLint contextAttribs[] = {
-        EGL_CONTEXT_CLIENT_VERSION, 3,
-        EGL_CONTEXT_OPENGL_DEBUG, EGL_TRUE,
+    const EGLint es2Attribs[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, 24,
+        EGL_STENCIL_SIZE, 8,
         EGL_NONE
     };
-    m_context = eglCreateContext(m_display, m_config, EGL_NO_CONTEXT, contextAttribs);
-    if (m_context == EGL_NO_CONTEXT) {
-        LOGE("eglCreateContext failed: 0x%x", eglGetError());
-        return false;
+
+    EGLint count = 0;
+    if (!eglChooseConfig(m_display, es3Attribs, &m_config, 1, &count) || count == 0) {
+        LOGW("Aucune configuration GLES3 disponible, repli GLES2");
+        count = 0;
+        if (!eglChooseConfig(m_display, es2Attribs, &m_config, 1, &count) || count == 0) {
+            LOGE("eglChooseConfig a echoue: %s", eglErrorName(eglGetError()));
+            eglTerminate(m_display);
+            m_display = EGL_NO_DISPLAY;
+            return false;
+        }
     }
-
-    // Créer la surface de fenêtre
-    m_surface = eglCreateWindowSurface(m_display, m_config, m_window, nullptr);
-    if (m_surface == EGL_NO_SURFACE) {
-        LOGE("eglCreateWindowSurface failed: 0x%x", eglGetError());
-        return false;
-    }
-
-    // Rendre le contexte courant
-    if (!eglMakeCurrent(m_display, m_surface, m_surface, m_context)) {
-        LOGE("eglMakeCurrent failed: 0x%x", eglGetError());
-        return false;
-    }
-
-    // Récupérer les dimensions
-    EGLint w = 0, h = 0;
-    eglQuerySurface(m_display, m_surface, EGL_WIDTH, &w);
-    eglQuerySurface(m_display, m_surface, EGL_HEIGHT, &h);
-    m_surfaceWidth = w;
-    m_surfaceHeight = h;
-
-    m_initialized = true;
-
-    LOGI("EGL context created successfully: %dx%d, GLES 3.0", m_surfaceWidth, m_surfaceHeight);
-
-    // Log version OpenGL ES
-    const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
-    LOGI("GL_VERSION: %s", version ? version : "unknown");
-    LOGI("GL_RENDERER: %s", renderer ? renderer : "unknown");
 
     return true;
 }
 
-void EGLManager::destroyEglContext() {
-    if (m_display != EGL_NO_DISPLAY) {
-        // Rendre le contexte non-courant
-        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-
-        if (m_surface != EGL_NO_SURFACE) {
-            eglDestroySurface(m_display, m_surface);
-            m_surface = EGL_NO_SURFACE;
-        }
-
-        if (m_context != EGL_NO_CONTEXT) {
-            eglDestroyContext(m_display, m_context);
-            m_context = EGL_NO_CONTEXT;
-        }
-
-        eglTerminate(m_display);
-        m_display = EGL_NO_DISPLAY;
+bool EGLManager::createSurface(ANativeWindow* window) {
+    if (!checkOwner("createSurface")) {
+        return false;
     }
+    if (!window) {
+        LOGE("createSurface: fenetre nulle");
+        return false;
+    }
+
+    // Recréation propre (pliage/dépliage, changement de mode).
+    if (m_display != EGL_NO_DISPLAY) {
+        destroyContextObjects();
+    }
+    if (m_window) {
+        ANativeWindow_release(m_window);
+        m_window = nullptr;
+    }
+    ANativeWindow_acquire(window);
+    m_window = window;
+
+    if (!initializeDisplay()) {
+        ANativeWindow_release(m_window);
+        m_window = nullptr;
+        return false;
+    }
+
+    // Contexte GLES 3.0. Aucun attribut de debug : certains pilotes Android
+    // refusent EGL_CONTEXT_OPENGL_DEBUG (EGL_BAD_ATTRIBUTE).
+    const EGLint contextAttribs[] = {
+        EGL_CONTEXT_CLIENT_VERSION, 3,
+        EGL_NONE
+    };
+    m_context = eglCreateContext(m_display, m_config, EGL_NO_CONTEXT, contextAttribs);
+    if (m_context == EGL_NO_CONTEXT) {
+        LOGE("eglCreateContext a echoue: %s", eglErrorName(eglGetError()));
+        destroyContextObjects();
+        ANativeWindow_release(m_window);
+        m_window = nullptr;
+        return false;
+    }
+
+    m_surface = eglCreateWindowSurface(m_display, m_config, m_window, nullptr);
+    if (m_surface == EGL_NO_SURFACE) {
+        LOGE("eglCreateWindowSurface a echoue: %s", eglErrorName(eglGetError()));
+        destroyContextObjects();
+        ANativeWindow_release(m_window);
+        m_window = nullptr;
+        return false;
+    }
+
+    if (!eglMakeCurrent(m_display, m_surface, m_surface, m_context)) {
+        LOGE("eglMakeCurrent a echoue: %s", eglErrorName(eglGetError()));
+        destroyContextObjects();
+        ANativeWindow_release(m_window);
+        m_window = nullptr;
+        return false;
+    }
+    m_current = true;
+    m_hasContext = true;
+    m_hasSurface = true;
+
+    EGLint w = 0;
+    EGLint h = 0;
+    eglQuerySurface(m_display, m_surface, EGL_WIDTH, &w);
+    eglQuerySurface(m_display, m_surface, EGL_HEIGHT, &h);
+    if (w <= 0 || h <= 0) {
+        w = ANativeWindow_getWidth(m_window);
+        h = ANativeWindow_getHeight(m_window);
+    }
+    m_width = w;
+    m_height = h;
+
+    const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    LOGI("Surface EGL creee: %dx%d | GL_VERSION=%s | GL_RENDERER=%s",
+         w, h, version ? version : "?", renderer ? renderer : "?");
+
+    return true;
+}
+
+void EGLManager::destroyContextObjects() {
+    if (m_display == EGL_NO_DISPLAY) {
+        return;
+    }
+
+    eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    m_current = false;
+
+    if (m_surface != EGL_NO_SURFACE) {
+        eglDestroySurface(m_display, m_surface);
+        m_surface = EGL_NO_SURFACE;
+    }
+    if (m_context != EGL_NO_CONTEXT) {
+        eglDestroyContext(m_display, m_context);
+        m_context = EGL_NO_CONTEXT;
+    }
+
+    eglTerminate(m_display);
+    m_display = EGL_NO_DISPLAY;
+    m_config = nullptr;
+
+    m_hasSurface = false;
+    m_hasContext = false;
+    m_width = 0;
+    m_height = 0;
+
+    LOGI("Contexte EGL detruit");
+}
+
+void EGLManager::destroySurface() {
+    if (!checkOwner("destroySurface")) {
+        return;
+    }
+
+    destroyContextObjects();
 
     if (m_window) {
         ANativeWindow_release(m_window);
         m_window = nullptr;
     }
 
-    m_config = nullptr;
-    m_surfaceWidth = 0;
-    m_surfaceHeight = 0;
-    m_initialized = false;
-
-    LOGI("EGL context destroyed");
+    // Autoriser un futur thread de rendu (recréation d'activité) à reprendre
+    // la propriété : plus aucun objet EGL n'existe.
+    m_owner = std::thread::id();
 }
 
-bool EGLManager::resizeEglSurface(int width, int height) {
-    if (m_display == EGL_NO_DISPLAY || m_surface == EGL_NO_SURFACE) {
-        LOGW("resizeEglSurface: no surface to resize");
+bool EGLManager::resizeSurface(int width, int height) {
+    if (!checkOwner("resizeSurface")) {
+        return false;
+    }
+    if (!hasSurface()) {
+        LOGW("resizeSurface: aucune surface active");
         return false;
     }
 
-    // Sur Android, la surface est redimensionnée automatiquement par le système
-    // quand la fenêtre change. On vérifie juste la nouvelle taille.
-    EGLint w = 0, h = 0;
+    EGLint w = 0;
+    EGLint h = 0;
     eglQuerySurface(m_display, m_surface, EGL_WIDTH, &w);
     eglQuerySurface(m_display, m_surface, EGL_HEIGHT, &h);
-    m_surfaceWidth = w;
-    m_surfaceHeight = h;
 
-    LOGI("EGL surface resized: %dx%d", m_surfaceWidth, m_surfaceHeight);
+    // Android redimensionne la fenêtre lui-même ; on ne fait que refléter
+    // la taille réelle. Les valeurs demandées servent de repli.
+    if (w <= 0) {
+        w = width;
+    }
+    if (h <= 0) {
+        h = height;
+    }
+    m_width = w;
+    m_height = h;
+
+    LOGI("Surface EGL redimensionnee: %dx%d", w, h);
+    return true;
+}
+
+bool EGLManager::ensureCurrent() {
+    if (!checkOwner("ensureCurrent")) {
+        return false;
+    }
+    if (!hasSurface()) {
+        return false;
+    }
+    if (m_current.load(std::memory_order_acquire)) {
+        return true;
+    }
+    if (!eglMakeCurrent(m_display, m_surface, m_surface, m_context)) {
+        LOGE("eglMakeCurrent a echoue: %s", eglErrorName(eglGetError()));
+        return false;
+    }
+    m_current = true;
+    return true;
+}
+
+void EGLManager::releaseCurrent() {
+    if (!checkOwner("releaseCurrent")) {
+        return;
+    }
+    if (m_display != EGL_NO_DISPLAY) {
+        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    }
+    m_current = false;
+}
+
+bool EGLManager::swapBuffers() {
+    if (!checkOwner("swapBuffers")) {
+        return false;
+    }
+    if (!ensureCurrent()) {
+        return false;
+    }
+    if (!eglSwapBuffers(m_display, m_surface)) {
+        // Un échec de swap après destruction de surface est attendu : on
+        // journalise sans spammer (au plus une erreur par seconde environ).
+        static int errorCount = 0;
+        const EGLint error = eglGetError();
+        if ((errorCount++ % 60) == 0) {
+            LOGE("eglSwapBuffers a echoue: %s (occurrence %d)",
+                 eglErrorName(error), errorCount);
+        }
+        return false;
+    }
     return true;
 }
 

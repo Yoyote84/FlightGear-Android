@@ -77,13 +77,28 @@ jobs:
           chmod +x scripts/test-native-source-coverage.sh
           scripts/test-native-source-coverage.sh
 
+      - name: Verify EGL ownership contract
+        run: |
+          chmod +x scripts/test-egl-ownership.sh
+          scripts/test-egl-ownership.sh
+
       - name: Build Android ARM64 libcurl
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
           scripts/build-curl-android.sh
 
       - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        run: |
+          set -o pipefail
+          gradle --no-daemon :app:assembleDebug 2>&1 | tee native-build.log
+
+      - name: Upload native build log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-build-log
+          path: native-build.log
+          if-no-files-found: ignore
 
       - name: Verify FlightGear engine is linked
         run: |

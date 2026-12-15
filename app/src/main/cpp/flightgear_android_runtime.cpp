@@ -27,8 +27,6 @@
 #include <osg/GraphicsContext>
 #include <osg/DisplaySettings>
 
-#include <chrono>
-
 #define LOG_TAG "FlightGearAndroidRuntime"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -36,18 +34,25 @@
 
 namespace flightgear_android {
 
-FlightGearAndroidRuntime::FlightGearAndroidRuntime() = default;
+FlightGearAndroidRuntime::FlightGearAndroidRuntime()
+    : m_eglManager(std::make_unique<EGLManager>()),
+      m_lastFrameTime(std::chrono::steady_clock::now()) {}
 
 FlightGearAndroidRuntime::~FlightGearAndroidRuntime() {
-    shutdown();
+    // En pratique shutdown() a déjà été appelé depuis le thread de rendu.
+    if (m_engineInitialized.load() || hasSurface()) {
+        shutdown();
+    }
 }
 
 bool FlightGearAndroidRuntime::init(const std::string& fg_root,
-                                     const std::string& aircraft,
-                                     int argc, char** argv) {
+                                   const std::string& aircraft,
+                                   int argc, char** argv) {
+    // Initialisation lourde : jamais sur le thread UI, jamais sur le thread de
+    // rendu (qui doit continuer à présenter des frames).
     std::lock_guard<std::mutex> lock(m_mutex);
 
-    if (m_initialized) {
+    if (m_engineInitialized.load()) {
         LOGW("FlightGear runtime already initialized");
         return true;
     }
@@ -56,7 +61,6 @@ bool FlightGearAndroidRuntime::init(const std::string& fg_root,
     LOGI("FG_ROOT: %s", fg_root.c_str());
     LOGI("Aircraft: %s", aircraft.c_str());
 
-    // Configure FG_ROOT via l'environnement (lu par SimGear/FG au demarrage)
     setenv("FG_ROOT", fg_root.c_str(), 1);
 
     // --- Etape 1 : fgInitConfig ---
@@ -84,20 +88,17 @@ bool FlightGearAndroidRuntime::init(const std::string& fg_root,
     fgPostInitSubsystems();
     LOGI("fgPostInitSubsystems OK");
 
-    // Récupérer les globaux
+    // Récupérer les globaux. m_renderer reste null tant que fgOSInit() n'est
+    // pas appelé (étape 3 de la feuille de route) : ce n'est pas un succès de
+    // rendu, seulement un moteur instancié.
     m_globals = globals;
     if (m_globals) {
         m_subsystem_mgr = m_globals->get_subsystem_mgr();
         m_renderer = m_globals->get_renderer();
     }
 
-    // Créer le manager EGL (mais pas encore le thread - attend createSurface)
-    m_eglManager = std::make_unique<EGLManager>();
-
-    m_initialized = true;
-    m_running = true;
-
-    LOGI("Moteur FlightGear initialise avec succes (attente surface EGL)");
+    m_engineInitialized = true;
+    LOGI("Moteur FlightGear initialise (sans renderer OSG: fgOSInit absent)");
     return true;
 }
 
@@ -120,21 +121,9 @@ bool FlightGearAndroidRuntime::loadStartupConfig(const std::string& aircraft) {
     return true;
 }
 
-void FlightGearAndroidRuntime::pause() {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_paused = true;
-    LOGI("Simulation en pause");
-}
-
-void FlightGearAndroidRuntime::resume() {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_paused = false;
-    LOGI("Simulation reprise");
-}
-
 bool FlightGearAndroidRuntime::setupOSGGraphicsContext() {
-    // The pinned OSG fork has no Android GraphicsWindow adapter in this target yet.
-    // Do not create a detached GraphicsContext and report it as a working renderer.
+    // L'adaptateur GraphicsWindow/EGL Android n'existe pas encore (étape 2).
+    // On refuse explicitement plutôt que de prétendre avoir un renderer.
     if (!m_eglManager || !m_renderer || !m_eglManager->hasSurface() ||
         !m_eglManager->hasContext()) {
         LOGE("OSG setup refused: FlightGear renderer or EGL surface/context is missing");
@@ -149,43 +138,45 @@ bool FlightGearAndroidRuntime::hasSurface() const {
     return m_eglManager && m_eglManager->hasSurface();
 }
 
+// ==================== PROPRIÉTÉS ====================
+
 void FlightGearAndroidRuntime::setPropertyFloat(const char* path, double value) {
-    if (!path || !m_globals) return;
+    if (!path || !m_engineInitialized.load()) return;
     std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, true);
     if (node) node->setDoubleValue(value);
 }
 
 void FlightGearAndroidRuntime::setPropertyBool(const char* path, bool value) {
-    if (!path || !m_globals) return;
+    if (!path || !m_engineInitialized.load()) return;
     std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, true);
     if (node) node->setBoolValue(value);
 }
 
 void FlightGearAndroidRuntime::setPropertyInt(const char* path, int value) {
-    if (!path || !m_globals) return;
+    if (!path || !m_engineInitialized.load()) return;
     std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, true);
     if (node) node->setIntValue(value);
 }
 
 double FlightGearAndroidRuntime::getPropertyFloat(const char* path, double defaultValue) {
-    if (!path || !m_globals) return defaultValue;
+    if (!path || !m_engineInitialized.load()) return defaultValue;
     std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, false);
     return node ? node->getDoubleValue() : defaultValue;
 }
 
 bool FlightGearAndroidRuntime::getPropertyBool(const char* path, bool defaultValue) {
-    if (!path || !m_globals) return defaultValue;
+    if (!path || !m_engineInitialized.load()) return defaultValue;
     std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, false);
     return node ? node->getBoolValue() : defaultValue;
 }
 
 int FlightGearAndroidRuntime::getPropertyInt(const char* path, int defaultValue) {
-    if (!path || !m_globals) return defaultValue;
+    if (!path || !m_engineInitialized.load()) return defaultValue;
     std::lock_guard<std::mutex> lock(m_mutex);
     SGPropertyNode* node = fgGetNode(path, false);
     return node ? node->getIntValue() : defaultValue;
@@ -194,281 +185,255 @@ int FlightGearAndroidRuntime::getPropertyInt(const char* path, int defaultValue)
 // ==================== MODE PROTOTYPE ====================
 
 void FlightGearAndroidRuntime::setPrototypeMode(PrototypeMode mode) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
-    if (m_prototypeMode == mode) {
-        return;
-    }
-
-    LOGI("Changement mode prototype: %d -> %d", 
-         static_cast<int>(m_prototypeMode), static_cast<int>(mode));
-
-    // Si on quitte un mode prototype, nettoyer
-    if (m_prototypeMode != PrototypeMode::NONE && m_prototypeRenderer) {
-        m_prototypeRenderer.reset();
-    }
-
-    m_prototypeMode = mode;
-
-    // Si on entre dans un mode prototype, initialiser le renderer
-    if (mode != PrototypeMode::NONE) {
-        if (!m_eglManager || !m_eglManager->hasSurface()) {
-            LOGW("Mode prototype demande mais pas de surface EGL - sera initialise a la creation surface");
-            return;
-        }
-
-        // Le contexte EGL doit être courant pour l'init OSG
-        if (m_eglManager) {
-            m_eglManager->makeCurrent();
-        }
-
-        m_prototypeRenderer = std::make_unique<PrototypeRenderer>();
-
-        PrototypeRenderer::TestMode testMode;
-        switch (mode) {
-            case PrototypeMode::TEST_A_COLOR:
-                testMode = PrototypeRenderer::TestMode::TEST_A_COLOR;
-                break;
-            case PrototypeMode::TEST_B_OSG_TRIANGLE:
-                testMode = PrototypeRenderer::TestMode::TEST_B_OSG_TRIANGLE;
-                break;
-            case PrototypeMode::TEST_C_OSG_CUBE:
-                testMode = PrototypeRenderer::TestMode::TEST_C_OSG_CUBE;
-                break;
-            default:
-                testMode = PrototypeRenderer::TestMode::NONE;
-                break;
-        }
-
-        if (!m_prototypeRenderer->init(testMode, m_eglManager.get())) {
-            LOGE("Echec initialisation PrototypeRenderer mode %d", static_cast<int>(mode));
-            m_prototypeRenderer.reset();
-            m_prototypeMode = PrototypeMode::NONE;
-        } else {
-            LOGI("PrototypeRenderer initialise en mode %d", static_cast<int>(mode));
-        }
+    // Aucun appel GL/EGL ici : on ne fait que publier l'intention. Le thread
+    // de rendu l'applique (création/destruction du renderer OSG incluse).
+    const PrototypeMode previous = m_pendingPrototypeMode.exchange(mode);
+    if (previous != mode) {
+        LOGI("Mode prototype demande: %d -> %d", static_cast<int>(previous),
+             static_cast<int>(mode));
     }
 }
 
 FlightGearAndroidRuntime::PrototypeMode FlightGearAndroidRuntime::getPrototypeMode() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_prototypeMode;
+    return m_activePrototypeMode.load();
 }
 
-// Modifier createSurface pour initialiser le prototype si mode actif
+void FlightGearAndroidRuntime::applyPendingPrototypeMode() {
+    // Thread de rendu uniquement.
+    const PrototypeMode desired = m_pendingPrototypeMode.load();
+    const PrototypeMode active = m_activePrototypeMode.load();
+
+    if (desired == active && (desired == PrototypeMode::NONE || m_prototypeRenderer)) {
+        return;
+    }
+
+    // Détruire l'ancien renderer avec le contexte courant.
+    if (m_prototypeRenderer) {
+        if (m_eglManager && m_eglManager->hasSurface()) {
+            m_eglManager->ensureCurrent();
+        }
+        m_prototypeRenderer.reset();
+    }
+    m_activePrototypeMode = PrototypeMode::NONE;
+
+    if (desired == PrototypeMode::NONE) {
+        LOGI("Mode prototype desactive");
+        return;
+    }
+
+    if (!m_eglManager || !m_eglManager->hasSurface()) {
+        // Sera appliqué à la création de surface.
+        return;
+    }
+
+    if (!m_eglManager->ensureCurrent()) {
+        LOGE("Mode prototype %d impossible: contexte EGL non courant",
+             static_cast<int>(desired));
+        return;
+    }
+
+    auto renderer = std::make_unique<PrototypeRenderer>();
+
+    PrototypeRenderer::TestMode testMode = PrototypeRenderer::TestMode::NONE;
+    switch (desired) {
+        case PrototypeMode::TEST_A_COLOR:
+            testMode = PrototypeRenderer::TestMode::TEST_A_COLOR;
+            break;
+        case PrototypeMode::TEST_B_OSG_TRIANGLE:
+            testMode = PrototypeRenderer::TestMode::TEST_B_OSG_TRIANGLE;
+            break;
+        case PrototypeMode::TEST_C_OSG_CUBE:
+            testMode = PrototypeRenderer::TestMode::TEST_C_OSG_CUBE;
+            break;
+        case PrototypeMode::NONE:
+            break;
+    }
+
+    if (!renderer->init(testMode, m_eglManager.get())) {
+        LOGE("Echec initialisation PrototypeRenderer mode %d",
+             static_cast<int>(desired));
+        // Revenir honnêtement à NONE plutôt que de laisser croire au succès.
+        m_pendingPrototypeMode = PrototypeMode::NONE;
+        return;
+    }
+
+    m_prototypeRenderer = std::move(renderer);
+    m_activePrototypeMode = desired;
+    LOGI("PrototypeRenderer actif en mode %d", static_cast<int>(desired));
+}
+
+// ==================== SURFACE (thread de rendu) ====================
+
 bool FlightGearAndroidRuntime::createSurface(ANativeWindow* window) {
-    if (!m_initialized) {
-        LOGE("createSurface appele avant init()");
-        return false;
-    }
-
     if (!m_eglManager) {
-        LOGE("EGLManager non initialise");
+        LOGE("EGLManager absent");
         return false;
     }
 
-    LOGI("Creation surface EGL sur thread de rendu...");
+    if (!m_eglManager->createSurface(window)) {
+        LOGE("Echec creation surface EGL");
+        return false;
+    }
 
-    m_eglManager->start();
+    // Test A (ou B/C) peut être actif avant même l'init du moteur.
+    applyPendingPrototypeMode();
 
-    EGLManager::Command cmd;
-    cmd.type = EGLManager::CommandType::CREATE_SURFACE;
-    cmd.window = window;
-
-    bool result = m_eglManager->executeCommand(std::move(cmd));
-
-    if (result) {
-        // Si mode prototype actif, initialiser le prototype renderer
-        if (m_prototypeMode != PrototypeMode::NONE) {
-            if (m_eglManager) {
-                m_eglManager->makeCurrent();
-            }
-            m_prototypeRenderer = std::make_unique<PrototypeRenderer>();
-
-            PrototypeRenderer::TestMode testMode;
-            switch (m_prototypeMode) {
-                case PrototypeMode::TEST_A_COLOR:
-                    testMode = PrototypeRenderer::TestMode::TEST_A_COLOR;
-                    break;
-                case PrototypeMode::TEST_B_OSG_TRIANGLE:
-                    testMode = PrototypeRenderer::TestMode::TEST_B_OSG_TRIANGLE;
-                    break;
-                case PrototypeMode::TEST_C_OSG_CUBE:
-                    testMode = PrototypeRenderer::TestMode::TEST_C_OSG_CUBE;
-                    break;
-                default:
-                    testMode = PrototypeRenderer::TestMode::NONE;
-            }
-
-            if (!m_prototypeRenderer->init(testMode, m_eglManager.get())) {
-                LOGE("Echec initialisation PrototypeRenderer apres creation surface");
-                m_prototypeRenderer.reset();
-            } else {
-                LOGI("PrototypeRenderer initialise apres creation surface");
+    if (m_activePrototypeMode.load() == PrototypeMode::NONE) {
+        if (m_engineInitialized.load()) {
+            if (!setupOSGGraphicsContext()) {
+                // La surface EGL est valide : ne pas la déclarer en échec.
+                // Le rendu FlightGear, lui, reste indisponible (étape 2).
+                LOGE("Surface EGL valide mais rendu FlightGear indisponible "
+                     "(adaptateur OSG/Android absent)");
             }
         } else {
-            // Mode normal : setup OSG pour FlightGear
-            if (!setupOSGGraphicsContext()) {
-                LOGE("Echec configuration OSG GraphicsContext");
-                return false;
-            }
+            LOGW("Surface EGL prete, moteur FlightGear non initialise");
         }
-
-        LOGI("Surface EGL creee avec succes");
-    } else {
-        LOGE("Echec creation surface EGL");
     }
 
-    return result;
-}
-
-// Modifier runFrame pour supporter le mode prototype
-bool FlightGearAndroidRuntime::runFrame() {
-    if (!m_initialized || !m_running) {
-        return m_initialized;
-    }
-
-    // Vérifier qu'on a une surface valide
-    if (!m_eglManager || !m_eglManager->hasSurface()) {
-        return true; // Attendre surface
-    }
-
-    // --- MODE PROTOTYPE ---
-    if (m_prototypeMode != PrototypeMode::NONE && m_prototypeRenderer) {
-        // S'assurer que le contexte est courant
-        if (m_eglManager) {
-            m_eglManager->makeCurrent();
-        }
-
-        // Calculer simTimeSec pour animation
-        static auto lastFrameTime = std::chrono::steady_clock::now();
-        auto now = std::chrono::steady_clock::now();
-        double dt = std::chrono::duration<double>(now - lastFrameTime).count();
-        lastFrameTime = now;
-
-        static double simTimeSec = 0.0;
-        if (!m_paused) {
-            simTimeSec += dt;
-        }
-
-        // Rendre la frame prototype
-        m_prototypeRenderer->renderFrame(simTimeSec);
-
-        return true;
-    }
-
-    // --- MODE NORMAL FLIGHTGEAR ---
-    std::lock_guard<std::mutex> lock(m_mutex);
-
-    if (!m_globals || !m_renderer || !m_subsystem_mgr) {
-        return false;
-    }
-
-    // --- 1. Realize viewer on first frame ---
-    static bool viewerRealized = false;
-    osgViewer::ViewerBase* viewerBase = m_renderer->getViewerBase();
-    if (viewerBase && !viewerRealized) {
-        viewerBase->setReleaseContextAtEndOfFrameHint(false);
-        if (!viewerBase->isRealized()) {
-            if (m_eglManager) {
-                m_eglManager->makeCurrent();
-            }
-            viewerBase->realize();
-            LOGI("OSG Viewer realized");
-        }
-        viewerRealized = true;
-    }
-
-    // --- 2. Calcul du delta time ---
-    static auto lastFrameTime = std::chrono::steady_clock::now();
-    auto now = std::chrono::steady_clock::now();
-    double dt = std::chrono::duration<double>(now - lastFrameTime).count();
-    lastFrameTime = now;
-
-    if (m_paused) {
-        dt = 0.0;
-    } else {
-        if (dt > 0.1) dt = 0.016;
-    }
-
-    m_globals->inc_sim_time_sec(dt);
-
-    // --- 3. S'assurer que le contexte EGL est courant ---
-    if (m_eglManager) {
-        m_eglManager->makeCurrent();
-    }
-
-    // --- 4. Idle handler ---
-    fgIdleHandler idleFunc = m_renderer->getEventHandler()->getIdleHandler();
-    if (idleFunc) {
-        (*idleFunc)();
-    }
-
-    // --- 5. Mise à jour des subsystems ---
-    m_subsystem_mgr->update(dt);
-
-    // --- 6. Mise à jour du renderer ---
-    if (m_renderer) {
-        m_renderer->update();
-    }
-
-    // --- 7. Frame OSG complet ---
-    if (viewerBase) {
-        viewerBase->frame(m_globals->get_sim_time_sec());
-    }
-
-    // --- 8. Swap buffers ---
-    if (m_eglManager) {
-        m_eglManager->swapBuffers();
-    }
-
+    LOGI("Surface EGL creee avec succes (%dx%d)",
+         m_eglManager->width(), m_eglManager->height());
     return true;
 }
 
-// Modifier resizeSurface pour notifier le prototype renderer
 void FlightGearAndroidRuntime::resizeSurface(int width, int height) {
     if (!m_eglManager) return;
 
-    EGLManager::Command cmd;
-    cmd.type = EGLManager::CommandType::RESIZE_SURFACE;
-    cmd.width = width;
-    cmd.height = height;
-    m_eglManager->postCommand(std::move(cmd));
+    if (!m_eglManager->resizeSurface(width, height)) {
+        return;
+    }
+
+    if (m_prototypeRenderer) {
+        if (m_eglManager->ensureCurrent()) {
+            m_prototypeRenderer->resize(m_eglManager->width(),
+                                        m_eglManager->height());
+        }
+        return;
+    }
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_renderer) {
+    if (m_renderer && m_eglManager->ensureCurrent()) {
         m_renderer->resize(width, height);
-    }
-    if (m_prototypeRenderer) {
-        m_prototypeRenderer->resize(width, height);
     }
 }
 
-// Modifier destroySurface pour nettoyer le prototype renderer
 void FlightGearAndroidRuntime::destroySurface() {
     if (!m_eglManager) return;
 
     LOGI("Destruction surface EGL...");
 
-    // Nettoyer le prototype renderer AVANT de détruire la surface
+    // Le renderer prototype doit être détruit avec le contexte encore courant.
     if (m_prototypeRenderer) {
+        if (m_eglManager->hasSurface()) {
+            m_eglManager->ensureCurrent();
+        }
         m_prototypeRenderer.reset();
     }
+    m_activePrototypeMode = PrototypeMode::NONE;
 
-    EGLManager::Command cmd;
-    cmd.type = EGLManager::CommandType::DESTROY_SURFACE;
-    m_eglManager->executeCommand(std::move(cmd));
-
+    m_eglManager->destroySurface();
     LOGI("Surface EGL detruite");
 }
 
-// Modifier shutdown pour nettoyer le prototype renderer
-void FlightGearAndroidRuntime::shutdown() {
-    if (!m_initialized) {
-        return;
+// ==================== BOUCLE ====================
+
+bool FlightGearAndroidRuntime::runFrame() {
+    // Thread de rendu uniquement.
+    if (!m_eglManager || !m_eglManager->hasSurface()) {
+        return true; // Attendre une surface valide
     }
 
-    m_running = false;
+    // Appliquer un éventuel changement de mode demandé par l'UI.
+    applyPendingPrototypeMode();
+
+    // --- MODE PROTOTYPE (indépendant de FlightGear) ---
+    if (m_activePrototypeMode.load() != PrototypeMode::NONE) {
+        if (!m_prototypeRenderer) {
+            return true;
+        }
+        if (!m_eglManager->ensureCurrent()) {
+            return true;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - m_lastFrameTime).count();
+        m_lastFrameTime = now;
+        if (dt < 0.0 || dt > 0.25) dt = 0.0;
+        if (!m_paused.load()) {
+            m_prototypeTimeSec += dt;
+        }
+
+        m_prototypeRenderer->renderFrame(m_prototypeTimeSec);
+        return true;
+    }
+
+    // --- MODE NORMAL ---
+    if (!m_engineInitialized.load()) {
+        // Rien à rendre, mais on garde la boucle vivante pour permettre
+        // l'activation ultérieure d'un mode prototype depuis l'UI.
+        return true;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    if (!m_globals || !m_renderer || !m_subsystem_mgr) {
+        // Le moteur est instancié mais fgOSInit() n'a pas encore créé le
+        // FGRenderer (étape 3). On garde la boucle et la surface vivantes :
+        // l'utilisateur peut basculer sur le Test A depuis les réglages.
+        static int warningCount = 0;
+        if ((warningCount++ % 120) == 0) {
+            LOGW("Mode normal sans FGRenderer (fgOSInit/WSI absent): aucune frame FlightGear");
+        }
+        return true;
+    }
+
+    osgViewer::ViewerBase* viewerBase = m_renderer->getViewerBase();
+    if (viewerBase && !m_viewerRealized) {
+        viewerBase->setReleaseContextAtEndOfFrameHint(false);
+        if (!viewerBase->isRealized()) {
+            m_eglManager->ensureCurrent();
+            viewerBase->realize();
+            LOGI("OSG Viewer realized");
+        }
+        m_viewerRealized = true;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    double dt = std::chrono::duration<double>(now - m_lastFrameTime).count();
+    m_lastFrameTime = now;
+    if (m_paused.load()) {
+        dt = 0.0;
+    } else if (dt > 0.1) {
+        dt = 0.016;
+    }
+
+    m_globals->inc_sim_time_sec(dt);
+
+    m_eglManager->ensureCurrent();
+
+    fgIdleHandler idleFunc = m_renderer->getEventHandler()->getIdleHandler();
+    if (idleFunc) {
+        (*idleFunc)();
+    }
+
+    m_subsystem_mgr->update(dt);
+
+    m_renderer->update();
+
+    if (viewerBase) {
+        viewerBase->frame(m_globals->get_sim_time_sec());
+    }
+
+    m_eglManager->swapBuffers();
+    return true;
+}
+
+// ==================== ARRÊT ====================
+
+void FlightGearAndroidRuntime::shutdown() {
+    // Thread de rendu : on détruit d'abord la surface (et le renderer
+    // prototype), puis on ferme le moteur.
+    destroySurface();
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -478,16 +443,10 @@ void FlightGearAndroidRuntime::shutdown() {
         m_globals = nullptr;
         m_subsystem_mgr = nullptr;
         m_renderer = nullptr;
-        m_prototypeRenderer.reset();
-        m_prototypeMode = PrototypeMode::NONE;
+        m_viewerRealized = false;
     }
 
-    if (m_eglManager) {
-        m_eglManager->stop();
-        m_eglManager.reset();
-    }
-
-    m_initialized = false;
+    m_engineInitialized = false;
     LOGI("Moteur FlightGear arrete");
 }
 

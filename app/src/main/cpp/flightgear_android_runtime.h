@@ -4,11 +4,11 @@
 #include <jni.h>
 #include <android/native_window.h>
 
-#include <string>
-#include <mutex>
 #include <atomic>
+#include <chrono>
 #include <memory>
-#include <condition_variable>
+#include <mutex>
+#include <string>
 
 // Forward declarations
 class FGGlobals;
@@ -21,19 +21,35 @@ class EGLManager;
 class PrototypeRenderer;
 
 /**
- * FlightGearAndroidRuntime — initialisation et pilotage du moteur FlightGear
- * sur Android.
+ * FlightGearAndroidRuntime — propriétaire de l'état natif de l'application.
  *
- * Architecture :
- * - Thread de rendu unique (owner du contexte EGL via EGLManager)
- * - Initialisation séquentielle : fgInitConfig -> fgInitGeneral ->
- *   fgCreateSubsystems -> fgPostInitSubsystems
- * - Boucle de simulation et de rendu (runFrame) appelée depuis le thread de rendu
- * - Pause / reprise / arrêt propre
- * - Accès à la Property Tree pour les commandes tactiles (via JNI, thread-safe)
+ * CONTRAT DE THREAD (docs/EGL_OWNERSHIP.md) :
+ *
+ *   Thread de rendu (unique propriétaire EGL/GL/OSG) :
+ *     createSurface(), resizeSurface(), destroySurface(), runFrame(),
+ *     shutdown()
+ *
+ *   N'importe quel thread (état atomique uniquement) :
+ *     setPrototypeMode(), getPrototypeMode(), isPrototypeMode(),
+ *     isEngineInitialized(), hasSurface(), pause(), resume()
+ *
+ *   Thread d'initialisation dédié (jamais le thread UI) :
+ *     init()
+ *
+ * Le mode prototype (tests A/B/C) est indépendant de l'initialisation
+ * FlightGear : le Test A (GLES3 + swap) fonctionne sans FG_ROOT, sans avion
+ * et sans sous-système. C'était le défaut D4 du rapport : le test graphique
+ * était derrière la dépendance qu'il devait isoler.
  */
 class FlightGearAndroidRuntime {
 public:
+    enum class PrototypeMode {
+        NONE,                // Mode normal FlightGear
+        TEST_A_COLOR,        // Test A: écran couleur unie (GLES3 direct)
+        TEST_B_OSG_TRIANGLE, // Test B: triangle OSG statique
+        TEST_C_OSG_CUBE      // Test C: cube OSG animé
+    };
+
     FlightGearAndroidRuntime();
     ~FlightGearAndroidRuntime();
 
@@ -42,119 +58,102 @@ public:
     FlightGearAndroidRuntime& operator=(const FlightGearAndroidRuntime&) = delete;
 
     /**
-     * Initialise le moteur FlightGear (sans surface).
-     * fg_root : chemin vers les données FlightGear sur l'appareil (FG_ROOT)
-     * aircraft : nom de l'avion à charger (ex: "c172p")
-     * argc/argv : arguments de ligne de commande passés à fgInitConfig
-     * Retourne true si l'initialisation a réussi.
+     * Initialise le moteur FlightGear (sans surface, sans EGL).
+     * Doit être appelé depuis un thread d'initialisation dédié.
+     * N'active pas la boucle de rendu : voir createSurface()/runFrame().
      */
     bool init(const std::string& fg_root,
               const std::string& aircraft,
               int argc, char** argv);
 
     /**
-     * Crée la surface EGL sur le thread de rendu.
-     * Appelé depuis le thread UI via JNI quand SurfaceHolder.surfaceCreated.
-     * Bloque jusqu'à création effective du contexte EGL.
+     * Crée la surface EGL + le contexte GLES3.
+     * Thread de rendu uniquement. Ne dépend PAS de init().
+     * Retourne true si la surface est utilisable (mode prototype ou moteur).
      */
     bool createSurface(ANativeWindow* window);
 
     /**
-     * Notifie un changement de taille de surface.
-     * Appelé depuis le thread UI via JNI.
+     * Met à jour les dimensions après un changement de surface.
+     * Thread de rendu uniquement.
      */
     void resizeSurface(int width, int height);
 
     /**
-     * Détruit la surface EGL sur le thread de rendu.
-     * Appelé depuis le thread UI via JNI quand SurfaceHolder.surfaceDestroyed.
-     * Bloque jusqu'à destruction effective.
+     * Détruit le renderer prototype puis la surface + le contexte EGL.
+     * Thread de rendu uniquement. Le thread Java doit avoir arrêté la boucle
+     * et attendu la frame en cours avant d'appeler cette méthode (barrière).
      */
     void destroySurface();
 
     /**
-     * Pause la simulation (appel onPause).
-     */
-    void pause();
-
-    /**
-     * Reprend la simulation (appel onResume).
-     */
-    void resume();
-
-    /**
-     * Arrêt propre du moteur FlightGear et du contexte EGL.
-     */
-    void shutdown();
-
-    /**
-     * Une itération de la boucle simulation + rendu.
-     * DOIT être appelée depuis le thread de rendu (qui possède le contexte EGL).
-     * Retourne false si le moteur demande l'arrêt.
+     * Une itération de la boucle.
+     * Thread de rendu uniquement.
+     * Retourne false uniquement si le moteur demande explicitement l'arrêt.
      */
     bool runFrame();
 
     /**
-     * Injecte un événement tactile sur une propriété FlightGear.
-     * Thread-safe (utilise mutex).
+     * Active/désactive un mode prototype. Sûr depuis l'UI : le changement est
+     * appliqué par le thread de rendu au début de la frame suivante.
      */
+    void setPrototypeMode(PrototypeMode mode);
+    PrototypeMode getPrototypeMode() const;
+
+    bool isPrototypeMode() const {
+        return m_activePrototypeMode.load() != PrototypeMode::NONE;
+    }
+
+    bool isEngineInitialized() const { return m_engineInitialized.load(); }
+    bool hasSurface() const;
+
+    void pause() { m_paused.store(true); }
+    void resume() { m_paused.store(false); }
+
+    /**
+     * Arrêt propre : détruit la surface EGL (si présente) puis fgExit().
+     * Thread de rendu uniquement.
+     */
+    void shutdown();
+
+    // --- Propriétés FlightGear (thread-safe, no-op sans moteur) ---
     void setPropertyFloat(const char* path, double value);
     void setPropertyBool(const char* path, bool value);
     void setPropertyInt(const char* path, int value);
 
-    /**
-     * Lit une valeur de la Property Tree.
-     * Thread-safe.
-     */
     double getPropertyFloat(const char* path, double defaultValue = 0.0);
     bool getPropertyBool(const char* path, bool defaultValue = false);
     int getPropertyInt(const char* path, int defaultValue = 0);
 
-    // --- Mode Prototype (tests graphiques) ---
-    enum class PrototypeMode {
-        NONE,           // Mode normal FlightGear
-        TEST_A_COLOR,   // Test A: Ecran couleur unie (GLES3)
-        TEST_B_OSG_TRIANGLE, // Test B: Triangle OSG statique
-        TEST_C_OSG_CUBE      // Test C: Cube OSG animé
-    };
-
-    /**
-     * Active le mode prototype (tests graphiques sans FlightGear complet).
-     * Peut être appelé à tout moment (thread-safe).
-     */
-    void setPrototypeMode(PrototypeMode mode);
-
-    PrototypeMode getPrototypeMode() const;
-
-    bool isPrototypeMode() const { return m_prototypeMode != PrototypeMode::NONE; }
-
-    bool isInitialized() const { return m_initialized; }
-    bool isRunning() const { return m_running.load(); }
-    bool hasSurface() const;
-
-    // Accès au manager EGL pour OSG/FG
+    // Accès au manager EGL (réservé au thread de rendu)
     EGLManager* getEGLManager() { return m_eglManager.get(); }
 
 private:
-    bool m_initialized = false;
-    std::atomic<bool> m_running{false};
-    std::atomic<bool> m_paused{false};
+    // Applique m_pendingPrototypeMode sur le thread de rendu.
+    void applyPendingPrototypeMode();
+
+    bool loadStartupConfig(const std::string& aircraft);
+    bool setupOSGGraphicsContext();
+
+    // --- État moteur (protégé par m_mutex) ---
+    std::atomic<bool> m_engineInitialized{false};
     mutable std::mutex m_mutex;
 
     FGGlobals* m_globals = nullptr;
     SGSubsystemMgr* m_subsystem_mgr = nullptr;
     FGRenderer* m_renderer = nullptr;
 
-    std::unique_ptr<EGLManager> m_eglManager;
-    std::unique_ptr<PrototypeRenderer> m_prototypeRenderer;
+    // --- État graphique ---
+    std::unique_ptr<EGLManager> m_eglManager;          // créé au constructeur
+    std::unique_ptr<PrototypeRenderer> m_prototypeRenderer; // thread de rendu
 
-    PrototypeMode m_prototypeMode = PrototypeMode::NONE;
+    std::atomic<PrototypeMode> m_pendingPrototypeMode{PrototypeMode::NONE};
+    std::atomic<PrototypeMode> m_activePrototypeMode{PrototypeMode::NONE};
+    std::atomic<bool> m_paused{false};
 
-    // Charge la configuration minimale de lancement
-    bool loadStartupConfig(const std::string& aircraft);
-
-    // Intégration OSG : configurer le GraphicsContext pour utiliser notre EGL
-    bool setupOSGGraphicsContext();
+    double m_prototypeTimeSec = 0.0;
+    std::chrono::steady_clock::time_point m_lastFrameTime;
+    bool m_viewerRealized = false; // thread de rendu uniquement
 };
 
 } // namespace flightgear_android

@@ -13,17 +13,27 @@ namespace {
 // Instance unique du runtime FlightGear Android (cycle de vie de l'application)
 flightgear_android::FlightGearAndroidRuntime* g_runtime = nullptr;
 
+// Le runtime peut exister sans moteur FlightGear : c'est ce qui permet au
+// Test A (EGL + GLES3) de tourner sans FG_ROOT ni données avion.
+flightgear_android::FlightGearAndroidRuntime* ensureRuntime() {
+    if (!g_runtime) {
+        g_runtime = new flightgear_android::FlightGearAndroidRuntime();
+    }
+    return g_runtime;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Initialisation du moteur FlightGear
+// Initialisation du moteur FlightGear (thread d'initialisation dédié)
 // ---------------------------------------------------------------------------
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_flightgear_android_MainActivity_nativeInit(JNIEnv* env, jclass,
                                                     jstring fgRoot,
                                                     jstring aircraft) {
-    if (g_runtime) {
-        LOGI("Runtime deja initialise");
+    flightgear_android::FlightGearAndroidRuntime* runtime = ensureRuntime();
+    if (runtime->isEngineInitialized()) {
+        LOGI("Moteur FlightGear deja initialise");
         return JNI_TRUE;
     }
 
@@ -41,16 +51,13 @@ Java_org_flightgear_android_MainActivity_nativeInit(JNIEnv* env, jclass,
     int argc = 0;
     while (argv[argc]) ++argc;
 
-    g_runtime = new flightgear_android::FlightGearAndroidRuntime();
-    bool ok = g_runtime->init(root_cstr, aircraft_cstr, argc, const_cast<char**>(argv));
+    bool ok = runtime->init(root_cstr, aircraft_cstr, argc, const_cast<char**>(argv));
 
     env->ReleaseStringUTFChars(fgRoot, root_cstr);
     env->ReleaseStringUTFChars(aircraft, aircraft_cstr);
 
     if (!ok) {
         LOGE("Echec de l'initialisation du moteur FlightGear");
-        delete g_runtime;
-        g_runtime = nullptr;
         return JNI_FALSE;
     }
 
@@ -59,14 +66,11 @@ Java_org_flightgear_android_MainActivity_nativeInit(JNIEnv* env, jclass,
 }
 
 // ---------------------------------------------------------------------------
-// Gestion de la surface graphique (EGL) - NOUVELLE ARCHITECTURE
+// Gestion de la surface graphique (EGL) — thread de rendu uniquement
 // ---------------------------------------------------------------------------
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_flightgear_android_MainActivity_nativeCreateSurface(JNIEnv* env, jclass, jobject surface) {
-    if (!g_runtime) {
-        LOGE("nativeCreateSurface: runtime non initialise");
-        return JNI_FALSE;
-    }
+    flightgear_android::FlightGearAndroidRuntime* runtime = ensureRuntime();
 
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (!window) {
@@ -74,12 +78,12 @@ Java_org_flightgear_android_MainActivity_nativeCreateSurface(JNIEnv* env, jclass
         return JNI_FALSE;
     }
 
-    LOGI("Creation surface EGL via JNI...");
-    bool ok = g_runtime->createSurface(window);
-
-    // IMPORTANT: On NE libère PAS la fenêtre ici ! 
-    // Le runtime/EglManager en prend la propriété et la libérera dans destroySurface.
-    // ANativeWindow_fromSurface incrémente le refcount, on ne fait PAS ANativeWindow_release ici.
+    LOGI("Creation surface EGL via JNI (thread de rendu)...");
+    // ANativeWindow_fromSurface() a acquis une référence qui nous appartient.
+    // EGLManager::createSurface() acquiert la sienne ; on libère donc la nôtre
+    // dans tous les cas (succès comme échec).
+    const bool ok = runtime->createSurface(window);
+    ANativeWindow_release(window);
 
     return ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -93,8 +97,13 @@ Java_org_flightgear_android_MainActivity_nativeResizeSurface(JNIEnv*, jclass, ji
 extern "C" JNIEXPORT void JNICALL
 Java_org_flightgear_android_MainActivity_nativeDestroySurface(JNIEnv*, jclass) {
     if (!g_runtime) return;
-    LOGI("Destruction surface EGL via JNI...");
+    LOGI("Destruction surface EGL via JNI (thread de rendu)...");
     g_runtime->destroySurface();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_flightgear_android_MainActivity_nativeIsEngineInitialized(JNIEnv*, jclass) {
+    return (g_runtime && g_runtime->isEngineInitialized()) ? JNI_TRUE : JNI_FALSE;
 }
 
 // ---------------------------------------------------------------------------
@@ -119,9 +128,10 @@ Java_org_flightgear_android_MainActivity_nativeResume(JNIEnv*, jclass) {
 extern "C" JNIEXPORT void JNICALL
 Java_org_flightgear_android_MainActivity_nativeShutdown(JNIEnv*, jclass) {
     if (g_runtime) {
+        // Ne pas détruire g_runtime : le thread d'initialisation FlightGear
+        // peut encore détenir un pointeur dessus. Le singleton vit jusqu'à la
+        // fin du processus ; shutdown() est idempotent.
         g_runtime->shutdown();
-        delete g_runtime;
-        g_runtime = nullptr;
         LOGI("Moteur FlightGear arrete");
     }
 }
@@ -200,7 +210,7 @@ Java_org_flightgear_android_MainActivity_nativeGetPropertyInt(JNIEnv* env, jclas
 // ---------------------------------------------------------------------------
 extern "C" JNIEXPORT void JNICALL
 Java_org_flightgear_android_MainActivity_nativeSetPrototypeMode(JNIEnv*, jclass, jint mode) {
-    if (!g_runtime) return;
+    flightgear_android::FlightGearAndroidRuntime* runtime = ensureRuntime();
 
     using ProtoMode = flightgear_android::FlightGearAndroidRuntime::PrototypeMode;
     ProtoMode protoMode = ProtoMode::NONE;
@@ -213,7 +223,7 @@ Java_org_flightgear_android_MainActivity_nativeSetPrototypeMode(JNIEnv*, jclass,
         default: protoMode = ProtoMode::NONE; break;
     }
 
-    g_runtime->setPrototypeMode(protoMode);
+    runtime->setPrototypeMode(protoMode);
 }
 
 extern "C" JNIEXPORT jint JNICALL

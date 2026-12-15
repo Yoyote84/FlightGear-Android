@@ -5,44 +5,36 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 
-#include <mutex>
-#include <condition_variable>
 #include <atomic>
-#include <functional>
-#include <queue>
 #include <thread>
 
 namespace flightgear_android {
 
 /**
- * EGLManager — Gestion du contexte EGL/OpenGL ES sur le thread de rendu.
+ * EGLManager — état EGL/GLES d'une surface Android.
  *
- * Architecture :
- * - Le thread de rendu (renderThread) est le SEUL propriétaire du contexte EGL.
- * - Le thread UI communique via une file de commandes thread-safe.
- * - Opérations supportées : CREATE_SURFACE, RESIZE, DESTROY_SURFACE, MAKE_CURRENT, SWAP_BUFFERS.
- * - Synchronisation via condition_variable pour attendre la completion.
+ * CONTRAT DE THREAD (voir docs/EGL_OWNERSHIP.md) :
+ *
+ *   Ces méthodes DOIVENT être appelées depuis le thread de rendu, seul
+ *   propriétaire du contexte EGL :
+ *     createSurface(), destroySurface(), resizeSurface(),
+ *     ensureCurrent(), releaseCurrent(), swapBuffers()
+ *
+ *   Ces méthodes sont sûres depuis n'importe quel thread (état atomique) :
+ *     hasSurface(), hasContext(), width(), height()
+ *
+ * Aucun thread interne, aucune file de commandes : la sérialisation est
+ * assurée par l'unique thread appelant (RenderThread côté Java). Toute
+ * commande de surface est postée sur ce thread par MainActivity, qui attend
+ * l'acquittement avant de rendre la main (barrière de destruction).
+ *
+ * Historique : la version précédente possédait son propre thread et une file
+ * de commandes, ce qui faisait deux propriétaires du contexte (le thread
+ * interne créait, le thread de rendu utilisait). Voir
+ * docs/REA_FLIGHTGEAR_ANDROID_PROJECTION.md, défauts D6/D7/D8/D9/D10/D11.
  */
 class EGLManager {
 public:
-    enum class CommandType {
-        NONE,
-        CREATE_SURFACE,   // Créer contexte EGL + surface depuis ANativeWindow
-        RESIZE_SURFACE,   // Redimensionner (eglQuerySurface)
-        DESTROY_SURFACE,  // Détruire surface + contexte EGL
-        MAKE_CURRENT,     // eglMakeCurrent (pour OSG/FG)
-        SWAP_BUFFERS,     // eglSwapBuffers
-        SHUTDOWN          // Arrêt propre
-    };
-
-    struct Command {
-        CommandType type = CommandType::NONE;
-        ANativeWindow* window = nullptr;
-        int width = 0;
-        int height = 0;
-        std::function<void(bool)> callback; // Appelé quand la commande est terminée
-    };
-
     EGLManager();
     ~EGLManager();
 
@@ -51,67 +43,80 @@ public:
     EGLManager& operator=(const EGLManager&) = delete;
 
     /**
-     * Démarre le thread interne de gestion EGL.
-     * Doit être appelé avant toute commande.
+     * Crée (ou recrée) la surface EGL pour `window`.
+     * Thread de rendu uniquement. Bloque le temps de la création.
+     * En cas de succès, le contexte est courant sur ce thread.
      */
-    void start();
+    bool createSurface(ANativeWindow* window);
 
     /**
-     * Arrête le thread EGL et détruit le contexte.
-     * Bloque jusqu'à completion.
+     * Détruit surface + contexte + display et libère la fenêtre.
+     * Thread de rendu uniquement.
      */
-    void stop();
+    void destroySurface();
 
     /**
-     * Envoie une commande à exécuter sur le thread EGL.
-     * Retourne immédiatement (asynchrone) sauf si callback fourni.
+     * Met à jour les dimensions connues après un changement de surface.
+     * Thread de rendu uniquement.
      */
-    void postCommand(Command&& cmd);
+    bool resizeSurface(int width, int height);
 
     /**
-     * Version synchrone : attend que la commande soit exécutée.
-     * Retourne true si succès.
+     * Rend le contexte courant s'il ne l'est pas déjà. No-op sinon.
+     * Thread de rendu uniquement.
      */
-    bool executeCommand(Command&& cmd);
+    bool ensureCurrent();
 
-    // Getters pour l'état actuel (thread-safe)
-    bool hasSurface() const;
-    bool hasContext() const;
-    EGLDisplay getDisplay() const;
-    EGLContext getContext() const;
-    EGLSurface getSurface() const;
-    int getSurfaceWidth() const;
-    int getSurfaceHeight() const;
-
-    // Pour OSG/FG : rendre le contexte courant sur le thread appelant
-    // (doit être appelé depuis le thread EGL)
-    bool makeCurrent();
+    /**
+     * Détache le contexte du thread appelant.
+     * Thread de rendu uniquement.
+     */
     void releaseCurrent();
+
+    /**
+     * Présente l'image. Appelle ensureCurrent() au préalable.
+     * Thread de rendu uniquement.
+     */
     bool swapBuffers();
 
+    // --- Lecture d'état, sûre depuis tout thread ---
+    bool hasSurface() const { return m_hasSurface.load(std::memory_order_acquire); }
+    bool hasContext() const { return m_hasContext.load(std::memory_order_acquire); }
+    int width() const { return m_width.load(std::memory_order_acquire); }
+    int height() const { return m_height.load(std::memory_order_acquire); }
+
+    // --- Handles EGL, à réserver au thread de rendu ---
+    EGLDisplay display() const { return m_display; }
+    EGLContext context() const { return m_context; }
+    EGLSurface surface() const { return m_surface; }
+
 private:
-    void runLoop();
-    bool processCommand(Command& cmd);
+    /**
+     * Vérifie que l'appel provient bien du thread propriétaire.
+     * Journalise une erreur et retourne false sinon (le contexte EGL n'est
+     * jamais touché depuis un autre thread).
+     */
+    bool checkOwner(const char* operation) const;
 
-    bool createEglContext(ANativeWindow* window);
-    void destroyEglContext();
-    bool resizeEglSurface(int width, int height);
+    bool initializeDisplay();
+    void destroyContextObjects();
 
-    mutable std::mutex m_mutex;
-    std::condition_variable m_cv;
-    std::queue<Command> m_commandQueue;
-    std::atomic<bool> m_running{false};
-    std::thread m_thread;
-
-    // État EGL (accédé seulement depuis m_thread)
+    // État EGL — accédé uniquement depuis le thread propriétaire.
     EGLDisplay m_display = EGL_NO_DISPLAY;
     EGLContext m_context = EGL_NO_CONTEXT;
     EGLSurface m_surface = EGL_NO_SURFACE;
     EGLConfig m_config = nullptr;
     ANativeWindow* m_window = nullptr;
-    int m_surfaceWidth = 0;
-    int m_surfaceHeight = 0;
-    bool m_initialized = false;
+
+    // État observable depuis d'autres threads.
+    std::atomic<bool> m_hasSurface{false};
+    std::atomic<bool> m_hasContext{false};
+    std::atomic<bool> m_current{false};
+    std::atomic<int> m_width{0};
+    std::atomic<int> m_height{0};
+
+    // Thread propriétaire, fixé à la première création de surface.
+    mutable std::thread::id m_owner;
 };
 
 } // namespace flightgear_android

@@ -62,25 +62,13 @@ private:
     // Test A : couleur unie
     void renderTestA();
 
-    // Test B : triangle OSG
-    bool initTestB();
-    void renderTestB(double simTimeSec);
-
-    // Test C : cube OSG
-    bool initTestC();
-    void renderTestC(double simTimeSec);
-
-    void cleanupOSG();
-
     TestMode m_mode = TestMode::NONE;
     EGLManager* m_eglManager = nullptr;
 
-    // État OSG pour tests B/C
-    class OSGTestState;
-    std::unique_ptr<OSGTestState> m_osgState;
-
     // Pour alternance couleur Test A
     int m_colorFrame = 0;
+    int m_width = 0;
+    int m_height = 0;
 };
 
 } // namespace flightgear_android
