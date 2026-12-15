@@ -58,6 +58,7 @@ configure_file(
 )
 
 set(OSG_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/osg_generated")
+set(OSG_GENERATED_STATIC_DIR "${CMAKE_CURRENT_LIST_DIR}/osg_generated")
 file(MAKE_DIRECTORY "${OSG_GENERATED_DIR}/osg")
 file(MAKE_DIRECTORY "${OSG_GENERATED_DIR}/OpenThreads")
 set(OSG_GL1_AVAILABLE 0)
@@ -168,6 +169,7 @@ target_include_directories(flightgear_main_objects PRIVATE
     "${FLIGHTGEAR_ROOT}/3rdparty/sqlite3"
     "${FLIGHTGEAR_ROOT}/3rdparty/mongoose"
     "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim"
+    "${OSG_GENERATED_STATIC_DIR}"
 )
 target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
 
@@ -272,6 +274,7 @@ target_include_directories(simgear_android_extra_objects PRIVATE
     "${SIMGEAR_ROOT}/simgear/scene"
     "${SIMGEAR_ROOT}/simgear/package"
     "${FGOSG_ROOT}/include"
+    "${OSG_GENERATED_STATIC_DIR}"
 )
 target_compile_definitions(simgear_android_extra_objects PRIVATE ANDROID=1)
 
@@ -287,6 +290,7 @@ set(OSG_VIEWER_SOURCES
 add_library(osg_android_viewer_objects OBJECT ${OSG_VIEWER_SOURCES})
 target_include_directories(osg_android_viewer_objects PRIVATE
     "${OSG_GENERATED_DIR}"
+    "${OSG_GENERATED_STATIC_DIR}"
     "${FGOSG_ROOT}/include"
     "${FGOSG_ROOT}/src"
     "${FGOSG_ROOT}/src/osgViewer"
@@ -298,6 +302,7 @@ target_compile_definitions(flightgear_android PRIVATE FG_ANDROID=1 ANDROID=1 SIM
 target_include_directories(flightgear_android PRIVATE
     "${FLIGHTGEAR_GENERATED_DIR}"
     "${OSG_GENERATED_DIR}"
+    "${OSG_GENERATED_STATIC_DIR}"
     "${SIMGEAR_GENERATED_PARENT}"
     "${BOOST_INCLUDE_DIR}"
     "${CURL_ANDROID_INCLUDE_DIR}"

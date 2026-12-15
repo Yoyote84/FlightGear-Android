@@ -1,0 +1,20 @@
+#ifndef OSG_GL
+#define OSG_GL 1
+
+/* Android port: OpenGL ES 3.0 header mapping. */
+#include <GLES3/gl3.h>
+#include <GLES3/gl31.h>
+
+#ifndef GL_APIENTRY
+#define GL_APIENTRY
+#endif
+
+/* GL types required by OSG headers. */
+#ifndef GLint64
+#define GLint64 khronos_int64_t
+#endif
+#ifndef GLuint64
+#define GLuint64 khronos_uint64_t
+#endif
+
+#endif
