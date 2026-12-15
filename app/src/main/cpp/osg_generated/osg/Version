@@ -11,4 +11,13 @@
 #define OPENSCENEGRAPH_FG_MINOR_VERSION 2
 #define OPENSCENEGRAPH_FG_PATCH_VERSION 0
 
+#define OPENSCENEGRAPH_VERSION "3.7.0"
+#define OPENSCENEGRAPH_VERSION_STRING "3.7.0 (FlightGear Android port)"
+
+namespace osg {
+
+inline const char* osgGetVersion() { return OPENSCENEGRAPH_VERSION_STRING; }
+
+} // namespace osg
+
 #endif
