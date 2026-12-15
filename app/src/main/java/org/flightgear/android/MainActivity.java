@@ -120,7 +120,6 @@ public class MainActivity extends Activity implements
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         controlsView.setListener(this);
-        controlsView.setZOrderMediaOverlay(true);
         rootLayout.addView(controlsView);
 
         setContentView(rootLayout);
