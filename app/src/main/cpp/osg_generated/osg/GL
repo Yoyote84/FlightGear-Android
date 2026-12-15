@@ -111,6 +111,12 @@ typedef double GLclampd;
 #ifndef GL_POINT_SPRITE_OES
 #define GL_POINT_SPRITE_OES 0x8861
 #endif
+#ifndef GL_FLAT
+#define GL_FLAT 0x1D00
+#endif
+#ifndef GL_SMOOTH
+#define GL_SMOOTH 0x1D01
+#endif
 /* Fixed-function matrix modes absent from GLES3. */
 #ifndef GL_PROJECTION
 #define GL_PROJECTION 0x1701
