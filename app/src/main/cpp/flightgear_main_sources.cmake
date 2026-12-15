@@ -286,4 +286,11 @@ set(FLIGHTGEAR_MAIN_SOURCES
     "${FLIGHTGEAR_ROOT}/src/Model/modelmgr.cxx"
     "${FLIGHTGEAR_ROOT}/src/Model/acmodel.cxx"
 
+    # Pull in all remaining FlightGear sources recursively so the link resolves
+    # every symbol referenced by fg_init.cxx and friends. Entry-point files that
+    # define main() or are #include'd directly are excluded.
+    file(GLOB_RECURSE _FG_REMAINING "${FLIGHTGEAR_ROOT}/src/*.cxx" "${FLIGHTGEAR_ROOT}/src/*.cpp")
+    list(FILTER _FG_REMAINING EXCLUDE REGEX "/(main|bootstrap|nasal-bin|fg_os_osgviewer|JSBSim|sentryIntegration|NasalUnitTesting)\\.c(xx|pp)$")
+    list(APPEND FLIGHTGEAR_MAIN_SOURCES ${_FG_REMAINING})
+    list(REMOVE_DUPLICATES FLIGHTGEAR_MAIN_SOURCES)
 )
