@@ -18,6 +18,7 @@ class FGRenderer;
 namespace flightgear_android {
 
 class EGLManager;
+class PrototypeRenderer;
 
 /**
  * FlightGearAndroidRuntime — initialisation et pilotage du moteur FlightGear
@@ -109,6 +110,24 @@ public:
     bool getPropertyBool(const char* path, bool defaultValue = false);
     int getPropertyInt(const char* path, int defaultValue = 0);
 
+    // --- Mode Prototype (tests graphiques) ---
+    enum class PrototypeMode {
+        NONE,           // Mode normal FlightGear
+        TEST_A_COLOR,   // Test A: Ecran couleur unie (GLES3)
+        TEST_B_OSG_TRIANGLE, // Test B: Triangle OSG statique
+        TEST_C_OSG_CUBE      // Test C: Cube OSG animé
+    };
+
+    /**
+     * Active le mode prototype (tests graphiques sans FlightGear complet).
+     * Peut être appelé à tout moment (thread-safe).
+     */
+    void setPrototypeMode(PrototypeMode mode);
+
+    PrototypeMode getPrototypeMode() const;
+
+    bool isPrototypeMode() const { return m_prototypeMode != PrototypeMode::NONE; }
+
     bool isInitialized() const { return m_initialized; }
     bool isRunning() const { return m_running.load(); }
     bool hasSurface() const;
@@ -127,6 +146,9 @@ private:
     FGRenderer* m_renderer = nullptr;
 
     std::unique_ptr<EGLManager> m_eglManager;
+    std::unique_ptr<PrototypeRenderer> m_prototypeRenderer;
+
+    PrototypeMode m_prototypeMode = PrototypeMode::NONE;
 
     // Charge la configuration minimale de lancement
     bool loadStartupConfig(const std::string& aircraft);

@@ -125,6 +125,7 @@ endif()
 add_library(flightgear_android SHARED
     native_bridge.cpp
     egl_manager.cpp
+    prototype_renderer.cpp
     android_screen_dump.cpp
     flightgear_android_runtime.cpp
 )

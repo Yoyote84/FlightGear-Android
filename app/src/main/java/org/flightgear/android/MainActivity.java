@@ -61,6 +61,16 @@ public class MainActivity extends Activity implements
     private static native void nativeResume();
     private static native void nativeShutdown();
 
+    // --- Mode Prototype (tests graphiques) ---
+    private static native void nativeSetPrototypeMode(int mode);
+    private static native int nativeGetPrototypeMode();
+
+    // Modes: 0=NONE, 1=TEST_A_COLOR, 2=TEST_B_OSG_TRIANGLE, 3=TEST_C_OSG_CUBE
+    private static final int PROTO_NONE = 0;
+    private static final int PROTO_TEST_A_COLOR = 1;
+    private static final int PROTO_TEST_B_OSG_TRIANGLE = 2;
+    private static final int PROTO_TEST_C_OSG_CUBE = 3;
+
     // --- Vues ---
     private SurfaceView surfaceView;
     private FlightControlsView controlsView;
@@ -369,7 +379,7 @@ public class MainActivity extends Activity implements
 
     @Override
     public void onSettingsRequested() {
-        showSettingsDialog();
+        showExtendedSettingsDialog();
     }
 
     private void showSettingsDialog() {
@@ -410,5 +420,51 @@ public class MainActivity extends Activity implements
                 nativeSetPropertyInt("/sim/rendering/shader-quality", 3);
                 break;
         }
+    }
+
+    // --- Sélecteur de mode prototype (pour tests graphiques) ---
+    private void showPrototypeModeDialog() {
+        String[] modes = {
+            "NORMAL - FlightGear complet",
+            "TEST A - Couleur unie (GLES3)",
+            "TEST B - Triangle OSG statique",
+            "TEST C - Cube OSG animé"
+        };
+
+        int currentMode = nativeGetPrototypeMode();
+
+        new AlertDialog.Builder(this)
+                .setTitle("Mode Prototype (Tests Graphiques)")
+                .setSingleChoiceItems(modes, currentMode, (dialog, which) -> {
+                    nativeSetPrototypeMode(which);
+                    String msg = which == 0 ? "Mode FlightGear normal" : "Mode test: " + modes[which];
+                    runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    // Méthode appelée depuis FlightControlsView quand on clique sur "RÉGLAGES"
+    // Étend le dialog existant pour inclure le mode prototype
+    private void showExtendedSettingsDialog() {
+        String[] options = {"Qualité graphique", "Mode prototype (tests)", "Annuler"};
+
+        new AlertDialog.Builder(this)
+                .setTitle("Réglages FlightGear")
+                .setItems(options, (dialog, which) -> {
+                    switch (which) {
+                        case 0:
+                            showSettingsDialog();
+                            break;
+                        case 1:
+                            showPrototypeModeDialog();
+                            break;
+                        case 2:
+                        default:
+                            break;
+                    }
+                })
+                .show();
     }
 }

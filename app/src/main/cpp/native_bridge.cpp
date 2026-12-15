@@ -194,3 +194,40 @@ Java_org_flightgear_android_MainActivity_nativeGetPropertyInt(JNIEnv* env, jclas
     env->ReleaseStringUTFChars(path, cpath);
     return result;
 }
+
+// ---------------------------------------------------------------------------
+// Mode Prototype (tests graphiques)
+// ---------------------------------------------------------------------------
+extern "C" JNIEXPORT void JNICALL
+Java_org_flightgear_android_MainActivity_nativeSetPrototypeMode(JNIEnv*, jclass, jint mode) {
+    if (!g_runtime) return;
+
+    using ProtoMode = flightgear_android::FlightGearAndroidRuntime::PrototypeMode;
+    ProtoMode protoMode = ProtoMode::NONE;
+
+    switch (mode) {
+        case 0: protoMode = ProtoMode::NONE; break;
+        case 1: protoMode = ProtoMode::TEST_A_COLOR; break;
+        case 2: protoMode = ProtoMode::TEST_B_OSG_TRIANGLE; break;
+        case 3: protoMode = ProtoMode::TEST_C_OSG_CUBE; break;
+        default: protoMode = ProtoMode::NONE; break;
+    }
+
+    g_runtime->setPrototypeMode(protoMode);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_flightgear_android_MainActivity_nativeGetPrototypeMode(JNIEnv*, jclass) {
+    if (!g_runtime) return 0;
+
+    using ProtoMode = flightgear_android::FlightGearAndroidRuntime::PrototypeMode;
+    ProtoMode mode = g_runtime->getPrototypeMode();
+
+    switch (mode) {
+        case ProtoMode::NONE: return 0;
+        case ProtoMode::TEST_A_COLOR: return 1;
+        case ProtoMode::TEST_B_OSG_TRIANGLE: return 2;
+        case ProtoMode::TEST_C_OSG_CUBE: return 3;
+        default: return 0;
+    }
+}
