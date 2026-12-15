@@ -185,4 +185,18 @@ set(FLIGHTGEAR_MAIN_SOURCES
     "${FGOSG_ROOT}/src/osg/Texture.cpp"
     "${FGOSG_ROOT}/src/osg/UserDataContainer.cpp"
     "${FGOSG_ROOT}/src/osg/Uniform.cpp"
+
+    # Sous-systemes FlightGears requis par fg_init.cxx et fgCreateSubsystems()
+    # (initialisation, environnement, scenery, son, GUI, navaids, add-ons).
+    "${FLIGHTGEAR_ROOT}/src/Aircraft/controls.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Aircraft/FlightHistory.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Aircraft/initialstate.cxx"
+    "${FLIGHTGEAR_ROOT}/src/GUI/MessageBox.cxx"
+    "${FLIGHTGEAR_ROOT}/src/GUI/new_gui.cxx"
+    "${FLIGHTGEAR_ROOT}/src/GUI/Highlight.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Scenery/scenery.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Sound/soundmanager.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Navaids/NavDataCache.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons/AddonManager.cxx"
+    "${FLIGHTGEAR_ROOT}/src/Time/TimeManager.cxx"
 )

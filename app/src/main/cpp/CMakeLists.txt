@@ -63,7 +63,6 @@ set(OSG_GL1_AVAILABLE 0)
 set(OSG_GL2_AVAILABLE 0)
 set(OSG_GL3_AVAILABLE 0)
 set(OSG_GLES1_AVAILABLE 0)
-# Android ships the GLESv2 loader alongside the GLES3 API used by this build.
 set(OSG_GLES2_AVAILABLE 1)
 set(OSG_GLES3_AVAILABLE 1)
 set(OSG_GL1_FEATURES 0)
@@ -122,38 +121,19 @@ if(NOT EXISTS "${BOOST_INCLUDE_DIR}/boost/call_traits.hpp")
     message(FATAL_ERROR "Boost header staging failed: ${BOOST_INCLUDE_DIR}/boost/call_traits.hpp is missing.")
 endif()
 
+# === Librairie partagée Android ===
 add_library(flightgear_android SHARED
     native_bridge.cpp
     android_egl_surface.cpp
     android_screen_dump.cpp
+    flightgear_android_runtime.cpp
 )
 
+# cJSON (embarqué dans FlightGear)
 add_library(flightgear_cjson OBJECT "${FLIGHTGEAR_CJSON_ROOT}/cJSON.c")
 target_include_directories(flightgear_cjson PRIVATE "${FLIGHTGEAR_CJSON_ROOT}")
 
-add_library(flightgear_source_probe OBJECT flightgear_source_probe.cpp)
-target_include_directories(flightgear_source_probe PRIVATE
-    "${FLIGHTGEAR_GENERATED_DIR}"
-    "${OSG_GENERATED_DIR}"
-    "${SIMGEAR_GENERATED_PARENT}"
-    "${BOOST_INCLUDE_DIR}"
-    "${CURL_ANDROID_INCLUDE_DIR}"
-    "${FLIGHTGEAR_ROOT}/src" "${FLIGHTGEAR_CJSON_ROOT}" "${SIMGEAR_ROOT}" "${SIMGEAR_ROOT}/simgear" "${FGOSG_ROOT}/include")
-target_compile_definitions(flightgear_source_probe PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
-
-add_library(flightgear_main_probe OBJECT "${FLIGHTGEAR_ROOT}/src/Main/main.cxx")
-add_library(flightgear_bootstrap_probe OBJECT "${FLIGHTGEAR_ROOT}/src/Main/bootstrap.cxx")
-foreach(probe flightgear_main_probe flightgear_bootstrap_probe)
-    target_include_directories(${probe} PRIVATE
-        "${FLIGHTGEAR_GENERATED_DIR}"
-        "${OSG_GENERATED_DIR}"
-        "${SIMGEAR_GENERATED_PARENT}"
-        "${BOOST_INCLUDE_DIR}"
-        "${CURL_ANDROID_INCLUDE_DIR}"
-        "${FLIGHTGEAR_ROOT}/src" "${FLIGHTGEAR_CJSON_ROOT}" "${SIMGEAR_ROOT}" "${SIMGEAR_ROOT}/simgear" "${FGOSG_ROOT}/include")
-    target_compile_definitions(${probe} PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
-endforeach()
-
+# === Sources principales FlightGear (réelles, depuis flightgear_main_sources.cmake) ===
 include("${CMAKE_CURRENT_LIST_DIR}/flightgear_main_sources.cmake")
 add_library(flightgear_main_objects OBJECT ${FLIGHTGEAR_MAIN_SOURCES})
 target_include_directories(flightgear_main_objects PRIVATE
@@ -163,23 +143,21 @@ target_include_directories(flightgear_main_objects PRIVATE
     "${SIMGEAR_GENERATED_DIR}"
     "${BOOST_INCLUDE_DIR}"
     "${CURL_ANDROID_INCLUDE_DIR}"
-    "${FLIGHTGEAR_ROOT}/src" "${FLIGHTGEAR_CJSON_ROOT}" "${SIMGEAR_ROOT}" "${SIMGEAR_ROOT}/simgear" "${FGOSG_ROOT}/include")
+    "${FLIGHTGEAR_ROOT}/src" "${FLIGHTGEAR_CJSON_ROOT}" "${SIMGEAR_ROOT}" "${SIMGEAR_ROOT}/simgear" "${FGOSG_ROOT}/include"
+    "${FGOSG_ROOT}/src"
+    "${FLIGHTGEAR_ROOT}/src/Network"
+    "${FLIGHTGEAR_ROOT}/src/Viewer"
+    "${FLIGHTGEAR_ROOT}/src/Aircraft"
+    "${FLIGHTGEAR_ROOT}/src/GUI"
+    "${FLIGHTGEAR_ROOT}/src/Scenery"
+    "${FLIGHTGEAR_ROOT}/src/Sound"
+    "${FLIGHTGEAR_ROOT}/src/Navaids"
+    "${FLIGHTGEAR_ROOT}/src/Add-ons"
+    "${FLIGHTGEAR_ROOT}/src/Time"
+)
 target_compile_definitions(flightgear_main_objects PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
 
-add_library(simgear_atomic_objects OBJECT
-    "${SIMGEAR_ROOT}/simgear/structure/SGAtomic.cxx"
-)
-target_include_directories(simgear_atomic_objects PRIVATE
-    "${SIMGEAR_GENERATED_PARENT}"
-    "${SIMGEAR_ROOT}"
-    "${SIMGEAR_ROOT}/simgear"
-)
-target_compile_definitions(simgear_atomic_objects PRIVATE
-    ANDROID=1
-    SGATOMIC_USE_LIBRARY_FUNCTIONS=1
-    GCC_ATOMIC_BUILTINS_FOUND=1
-)
-
+# === SimGear structure ===
 set(SIMGEAR_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/simgear")
 file(MAKE_DIRECTORY "${SIMGEAR_GENERATED_DIR}")
 set(SIMGEAR_STRUCTURE_SOURCES
@@ -215,10 +193,7 @@ target_compile_definitions(simgear_structure_objects PRIVATE
     GCC_ATOMIC_BUILTINS_FOUND=1
 )
 
-
-# Compile the real SimGear Nasal interpreter. NasalSys calls this C API directly;
-# linking only the C++ wrapper sources leaves naNewContext/naNewString/hash symbols
-# unresolved, so every source from SimGear's upstream nasal component is included.
+# === SimGear Nasal (interpreteur complet) ===
 set(SIMGEAR_NASAL_SOURCES
     bitslib.c
     code.c
@@ -260,6 +235,51 @@ set_target_properties(simgear_nasal_objects PROPERTIES
     C_STANDARD_REQUIRED ON
 )
 
+# === SimGear canvas, emesary, package, scene (sources manquantes pour le linkage) ===
+set(SIMGEAR_ANDROID_EXTRA_SOURCES
+    "${SIMGEAR_ROOT}/simgear/canvas/Canvas.cxx"
+    "${SIMGEAR_ROOT}/simgear/emesary/Emesary.cxx"
+    "${SIMGEAR_ROOT}/simgear/scene/material/Effect.cxx"
+    "${SIMGEAR_ROOT}/simgear/scene/material/matlib.cxx"
+    "${SIMGEAR_ROOT}/simgear/scene/model/modellib.cxx"
+    "${SIMGEAR_ROOT}/simgear/scene/model/particles.cxx"
+    "${SIMGEAR_ROOT}/simgear/package/Root.cxx"
+    "${SIMGEAR_ROOT}/simgear/package/Package.cxx"
+    "${SIMGEAR_ROOT}/simgear/package/Install.cxx"
+    "${SIMGEAR_ROOT}/simgear/package/Catalog.cxx"
+)
+
+add_library(simgear_android_extra_objects OBJECT ${SIMGEAR_ANDROID_EXTRA_SOURCES})
+target_include_directories(simgear_android_extra_objects PRIVATE
+    "${SIMGEAR_GENERATED_DIR}"
+    "${SIMGEAR_ROOT}"
+    "${SIMGEAR_ROOT}/simgear"
+    "${SIMGEAR_ROOT}/simgear/canvas"
+    "${SIMGEAR_ROOT}/simgear/emesary"
+    "${SIMGEAR_ROOT}/simgear/scene"
+    "${SIMGEAR_ROOT}/simgear/package"
+)
+target_compile_definitions(simgear_android_extra_objects PRIVATE ANDROID=1)
+
+# === OpenSceneGraph osgViewer (sources manquantes pour le linkage viewer) ===
+set(OSG_VIEWER_SOURCES
+    "${FGOSG_ROOT}/src/osgViewer/Viewer.cpp"
+    "${FGOSG_ROOT}/src/osgViewer/GraphicsWindow.cpp"
+    "${FGOSG_ROOT}/src/osgViewer/View.cpp"
+    "${FGOSG_ROOT}/src/osgViewer/Renderer.cpp"
+    "${FGOSG_ROOT}/src/osgViewer/CompositeViewer.cpp"
+)
+
+add_library(osg_android_viewer_objects OBJECT ${OSG_VIEWER_SOURCES})
+target_include_directories(osg_android_viewer_objects PRIVATE
+    "${OSG_GENERATED_DIR}"
+    "${FGOSG_ROOT}/include"
+    "${FGOSG_ROOT}/src"
+    "${FGOSG_ROOT}/src/osgViewer"
+)
+target_compile_definitions(osg_android_viewer_objects PRIVATE ANDROID=1)
+
+# === Configuration cible ===
 target_compile_definitions(flightgear_android PRIVATE FG_ANDROID=1 ANDROID=1 SIMGEAR_USE_OPENGL=1)
 target_include_directories(flightgear_android PRIVATE
     "${FLIGHTGEAR_GENERATED_DIR}"
@@ -267,10 +287,11 @@ target_include_directories(flightgear_android PRIVATE
     "${SIMGEAR_GENERATED_PARENT}"
     "${BOOST_INCLUDE_DIR}"
     "${CURL_ANDROID_INCLUDE_DIR}"
-    "${FLIGHTGEAR_ROOT}/src" "${FLIGHTGEAR_CJSON_ROOT}" "${SIMGEAR_ROOT}" "${SIMGEAR_ROOT}/simgear" "${FGOSG_ROOT}/include")
+    "${FLIGHTGEAR_ROOT}/src" "${FLIGHTGEAR_CJSON_ROOT}" "${SIMGEAR_ROOT}" "${SIMGEAR_ROOT}/simgear" "${FGOSG_ROOT}/include"
+    "${FGOSG_ROOT}/src"
+)
 
-# Explicitly preserve 16 KB ELF segment alignment for Android devices using
-# 16 KB memory pages. NDK r30 also defaults to 16 KB alignment.
+# 16 KB ELF alignment for Android 16 KB pages
 target_link_options(flightgear_android PRIVATE
     "-Wl,-z,max-page-size=16384"
     "-Wl,-z,common-page-size=16384"
@@ -281,6 +302,8 @@ target_link_libraries(flightgear_android PRIVATE
     flightgear_cjson
     simgear_structure_objects
     simgear_nasal_objects
+    simgear_android_extra_objects
+    osg_android_viewer_objects
     "${CURL_ANDROID_LIBRARY}"
     android log EGL GLESv3 z
 )
