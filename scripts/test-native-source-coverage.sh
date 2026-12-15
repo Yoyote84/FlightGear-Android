@@ -62,7 +62,6 @@ require_runtime_included_source() {
 
   compiled_path='${FLIGHTGEAR_ROOT}/src/Viewer/fg_os_osgviewer.cxx'
   if grep -Fq "$compiled_path" "$SOURCES"; then
-  if grep -Fqx "$compiled_path" "$SOURCES"; then
     echo "DUPLICATE source entry: $relative is included by $runtime_name and must not be compiled separately" >&2
     failures=$((failures + 1))
   fi
