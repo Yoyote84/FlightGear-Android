@@ -206,14 +206,9 @@ set(FLIGHTGEAR_MAIN_SOURCES
     "${FLIGHTGEAR_ROOT}/src/FDM/groundreactions.cxx"
     "${FLIGHTGEAR_ROOT}/src/FDM/groundcache.cxx"
     "${FLIGHTGEAR_ROOT}/src/FDM/flight.cxx"
+    "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim/JSBSim.cxx"
     "${FLIGHTGEAR_ROOT}/src/FDM/YASim/YASim.cxx"
     "${FLIGHTGEAR_ROOT}/src/FDM/NullFDM.cxx"
-
-    # JSBSim (FDM) - all sources, gathered recursively to avoid maintaining a
-    # long manual list (FGFDMExec, FGTable, FGColumnVector3, models/*, etc.)
-    file(GLOB_RECURSE _JSBSim_SOURCES "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim/**/*.cpp" "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim/**/*.cxx" "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim/*.cpp" "${FLIGHTGEAR_ROOT}/src/FDM/JSBSim/*.cxx")
-    list(APPEND FLIGHTGEAR_MAIN_SOURCES ${_JSBSim_SOURCES})
-    list(REMOVE_DUPLICATES FLIGHTGEAR_MAIN_SOURCES)
 
     # Autopilot / Property Rules (requis par fgCreateSubsystems)
     "${FLIGHTGEAR_ROOT}/src/Autopilot/autopilotgroup.cxx"
