@@ -6,8 +6,7 @@
 
 #include <osg/Geode>
 #include <osg/Geometry>
-#include <osg/Vec3Array>
-#include <osg/Vec4Array>
+#include <osg/Array>
 #include <osg/DrawArrays>
 #include <osg/MatrixTransform>
 #include <osg/PositionAttitudeTransform>
