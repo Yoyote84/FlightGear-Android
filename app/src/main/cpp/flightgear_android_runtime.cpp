@@ -1,3 +1,6 @@
+#include <sys/socket.h>
+#include "android_socket_stub.h"
+
 #include "flightgear_android_runtime.h"
 #include "egl_manager.h"
 #include "prototype_renderer.h"
